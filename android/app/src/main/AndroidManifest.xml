@@ -63,6 +63,12 @@
             android:foregroundServiceType="dataSync" />
 
         <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_pv" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/ic_stat_color" />
+        <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="progress_plus_stock_alerts_channel" />
 

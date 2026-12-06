@@ -175,11 +175,13 @@ class TechnicalAlertMonitorService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
         )
 
-        val smallIcon = applicationContext.resources.getIdentifier("ic_launcher", "mipmap", packageName)
+        val statIcon = applicationContext.resources.getIdentifier("ic_stat_pv", "drawable", packageName)
+        val smallIcon = if (statIcon != 0) statIcon else applicationContext.resources.getIdentifier("ic_launcher", "mipmap", packageName)
         val iconRes = if (smallIcon != 0) smallIcon else android.R.drawable.ic_popup_reminder
 
         val notification = NotificationCompat.Builder(this, MONITOR_CHANNEL_ID)
             .setSmallIcon(iconRes)
+            .setColor(0xFF16A34A.toInt())
             .setContentTitle("Progress View • SmartAPI Alert Scanner")
             .setContentText(statusText)
             .setOngoing(true)
@@ -198,7 +200,8 @@ class TechnicalAlertMonitorService : Service() {
     private fun updateMonitorNotification(statusText: String) {
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val smallIcon = applicationContext.resources.getIdentifier("ic_launcher", "mipmap", packageName)
+            val statIcon = applicationContext.resources.getIdentifier("ic_stat_pv", "drawable", packageName)
+            val smallIcon = if (statIcon != 0) statIcon else applicationContext.resources.getIdentifier("ic_launcher", "mipmap", packageName)
             val iconRes = if (smallIcon != 0) smallIcon else android.R.drawable.ic_popup_reminder
             val mainIntent = Intent(this, MainActivity::class.java)
             val pi = PendingIntent.getActivity(
@@ -209,6 +212,7 @@ class TechnicalAlertMonitorService : Service() {
             )
             val notification = NotificationCompat.Builder(this, MONITOR_CHANNEL_ID)
                 .setSmallIcon(iconRes)
+                .setColor(0xFF16A34A.toInt())
                 .setContentTitle("Progress View • SmartAPI Alert Scanner")
                 .setContentText(statusText)
                 .setOngoing(true)
@@ -1456,12 +1460,14 @@ class TechnicalAlertMonitorService : Service() {
                 mainIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
             )
-            val smallIcon = applicationContext.resources.getIdentifier("ic_launcher", "mipmap", packageName)
+            val statIcon = applicationContext.resources.getIdentifier("ic_stat_pv", "drawable", packageName)
+            val smallIcon = if (statIcon != 0) statIcon else applicationContext.resources.getIdentifier("ic_launcher", "mipmap", packageName)
             val iconRes = if (smallIcon != 0) smallIcon else android.R.drawable.ic_dialog_info
 
             val alertGroupKey = "progress_view_alerts_group"
             val notification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
                 .setSmallIcon(iconRes)
+                .setColor(0xFF16A34A.toInt())
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body).setSummaryText(source))
@@ -1477,6 +1483,7 @@ class TechnicalAlertMonitorService : Service() {
 
             val summary = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
                 .setSmallIcon(iconRes)
+                .setColor(0xFF16A34A.toInt())
                 .setContentTitle("Progress View")
                 .setContentText(body)
                 .setStyle(NotificationCompat.InboxStyle().setSummaryText("Progress View Alerts"))

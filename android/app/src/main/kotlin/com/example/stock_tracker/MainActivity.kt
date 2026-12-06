@@ -783,7 +783,8 @@ class MainActivity : FlutterActivity() {
             )
         }
 
-        val smallIcon = applicationContext.resources.getIdentifier("ic_launcher", "mipmap", packageName)
+        val statIcon = applicationContext.resources.getIdentifier("ic_stat_pv", "drawable", packageName)
+        val smallIcon = if (statIcon != 0) statIcon else applicationContext.resources.getIdentifier("ic_launcher", "mipmap", packageName)
         val iconRes = if (smallIcon != 0) smallIcon else android.R.drawable.ic_dialog_info
 
         // Build expandable details view: when arrow is clicked in drawer, displays full detailed news
@@ -803,6 +804,7 @@ class MainActivity : FlutterActivity() {
 
         val notificationBuilder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(iconRes)
+            .setColor(0xFF16A34A.toInt())
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(bigTextStyle)
@@ -837,6 +839,7 @@ class MainActivity : FlutterActivity() {
         if (isAlertNotif) {
             val summary = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
                 .setSmallIcon(iconRes)
+                .setColor(0xFF16A34A.toInt())
                 .setContentTitle("Progress View")
                 .setContentText(body)
                 .setStyle(NotificationCompat.InboxStyle().setSummaryText("Progress View Alerts"))

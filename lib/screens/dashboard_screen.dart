@@ -25,26 +25,24 @@ class DashboardScreen extends ConsumerWidget {
             Container(
               width: 36,
               height: 36,
+              padding: const EdgeInsets.all(3),
               decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF0D9488), Color(0xFF0F766E)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
+                color: Colors.white,
                 borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: const Color(0xFFCCFBF1)),
                 boxShadow: [
                   BoxShadow(
-                    color: const Color(0xFF0D9488).withOpacity(0.3),
+                    color: const Color(0xFF0D9488).withOpacity(0.18),
                     blurRadius: 5,
                     offset: const Offset(0, 2),
                   ),
                 ],
               ),
-              child: const Center(
-                child: Icon(
-                  Icons.auto_graph_rounded,
-                  color: Colors.white,
-                  size: 21,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: Image.asset(
+                  'assets/images/app_logo.png',
+                  fit: BoxFit.contain,
                 ),
               ),
             ),
