@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/analytics/dynamic_mtf_service.dart';
 import '../core/formatters/inr_formatter.dart';
-import '../core/sync/cloud_backup_service.dart';
 import '../data/price_service.dart';
 import '../models/holding_summary.dart';
 import '../models/quote.dart';
@@ -378,22 +377,21 @@ class StockDetailScreen extends ConsumerWidget {
                           ),
                         ],
                       ),
-                      if (q != null)
-                        PnlBadge(
-                          pnl: q.change,
-                          pnlPct: q.changePct,
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                        ),
+                      PnlBadge(
+                        pnl: q.change,
+                        pnlPct: q.changePct,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 16),
 
                   // 52-week High/Low Range
-                  if (q?.yearLow != null && q?.yearHigh != null) ...[
+                  if (q.yearLow != null && q.yearHigh != null) ...[
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('52W Low: ${formatInr(q!.yearLow!)}',
+                        Text('52W Low: ${formatInr(q.yearLow!)}',
                             style: const TextStyle(fontSize: 12, color: Colors.grey)),
                         Text('52W High: ${formatInr(q.yearHigh!)}',
                             style: const TextStyle(fontSize: 12, color: Colors.grey)),

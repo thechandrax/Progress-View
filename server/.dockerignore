@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*/__pycache__/
+.pytest_cache/
+tests/
+.env
+.env.example
+data/
+firebase-service-account.json
+run_server.ps1
+README_SETUP.md
+supabase_schema.sql

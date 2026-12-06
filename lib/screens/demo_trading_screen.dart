@@ -6,9 +6,7 @@ import '../core/demo_trading/demo_trading_service.dart';
 import '../core/demo_trading/option_chain_engine.dart';
 import '../core/formatters/inr_formatter.dart';
 import '../data/nse_directory.dart';
-import '../data/price_service.dart';
 import '../models/demo_trade.dart';
-import '../models/quote.dart';
 import '../providers/portfolio_providers.dart';
 import '../widgets/stock_logo_avatar.dart';
 import 'alerts_screen.dart';
@@ -738,11 +736,8 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
     DemoProductType selectedProductType = DemoProductType.mis;
     int lots = 1;
     int qty = lots * lotSize;
-    double limitPrice = ltp;
     bool isMarketOrder = true;
     final limitCtrl = TextEditingController(text: ltp.toStringAsFixed(2));
-    final slCtrl = TextEditingController();
-    final targetCtrl = TextEditingController();
 
     showModalBottomSheet(
       context: context,

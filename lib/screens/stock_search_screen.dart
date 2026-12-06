@@ -5,7 +5,6 @@ import '../core/analytics/dynamic_mtf_service.dart';
 import '../core/formatters/inr_formatter.dart';
 import '../data/default_symbols.dart';
 import '../data/nse_directory.dart';
-import '../data/price_service.dart';
 import '../models/instrument.dart';
 import '../models/quote.dart';
 import '../providers/portfolio_providers.dart';

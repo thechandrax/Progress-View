@@ -13,8 +13,11 @@ import 'app.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await CentralServerClient.instance.ensureLoaded();
-  await FcmPushService.instance.initialize();
-  unawaited(TechnicalAlertService.instance.syncToNative());
+  unawaited(
+    FcmPushService.instance.initialize().then((_) {
+      return TechnicalAlertService.instance.syncToNative();
+    }),
+  );
 
   // Initialize SQLite FFI for Web and Desktop environments
   if (kIsWeb) {

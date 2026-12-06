@@ -1,13 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/price_service.dart';
-import '../models/holding_summary.dart';
 import '../providers/portfolio_providers.dart';
 import '../widgets/stock_holding_card.dart';
 import '../widgets/summary_header_card.dart';
 import 'add_transaction_screen.dart';
 import 'google_backup_screen.dart';
-import 'stock_detail_screen.dart';
 import 'stock_search_screen.dart';
 
 class DashboardScreen extends ConsumerWidget {

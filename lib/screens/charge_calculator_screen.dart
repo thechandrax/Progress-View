@@ -100,7 +100,6 @@ class _ChargeCalculatorScreenState extends ConsumerState<ChargeCalculatorScreen>
   Widget build(BuildContext context) {
     final calc = _calculate();
     final isProfit = calc.netPnl >= 0;
-    final theme = Theme.of(context);
 
     return Scaffold(
       appBar: AppBar(

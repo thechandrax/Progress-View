@@ -12,7 +12,6 @@ import '../widgets/stock_holding_card.dart';
 import '../widgets/stock_logo_avatar.dart';
 import 'accounts_screen.dart';
 import 'add_transaction_screen.dart';
-import 'stock_detail_screen.dart';
 
 class AccountDetailScreen extends ConsumerStatefulWidget {
   final Account account;

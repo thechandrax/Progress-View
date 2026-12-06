@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../core/sync/cloud_backup_service.dart';
 import '../providers/portfolio_providers.dart';
 import 'angel_one_settings_screen.dart';
 
@@ -271,119 +269,6 @@ class _GoogleBackupScreenState extends ConsumerState<GoogleBackupScreen> {
           backgroundColor: result.success ? const Color(0xFF0D9488) : const Color(0xFFEF4444),
         ),
       );
-    }
-  }
-
-  Future<void> _showJsonExportDialog() async {
-    final syncService = ref.read(cloudBackupServiceProvider);
-    final jsonStr = await syncService.exportBackupJson();
-
-    if (!mounted) return;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Offline JSON Backup', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: SizedBox(
-          width: double.maxFinite,
-          height: 250,
-          child: SingleChildScrollView(
-            child: SelectableText(
-              jsonStr,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton.icon(
-            icon: const Icon(Icons.copy, size: 16),
-            label: const Text('Copy JSON'),
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: jsonStr));
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Backup JSON copied to clipboard!')),
-              );
-            },
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _showJsonImportDialog() async {
-    final textCtrl = TextEditingController();
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
-          children: [
-            Icon(Icons.file_download_outlined, color: Color(0xFF0D9488), size: 22),
-            SizedBox(width: 8),
-            Text('Import JSON Backup', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Paste your progress_plus.json content below to restore all accounts, stocks, demo trading & averages:',
-              style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: textCtrl,
-              maxLines: 7,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-              decoration: const InputDecoration(
-                hintText: 'Paste progress_plus.json content here...',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
-          ),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0D9488)),
-            icon: const Icon(Icons.check, size: 18),
-            label: const Text('Restore Now'),
-            onPressed: () => Navigator.pop(ctx, true),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true && textCtrl.text.trim().isNotEmpty) {
-      final syncService = ref.read(cloudBackupServiceProvider);
-      final result = await syncService.importBackupJson(textCtrl.text.trim());
-
-      ref.invalidate(accountsProvider);
-      ref.invalidate(holdingsProvider);
-      ref.invalidate(portfolioSummaryProvider);
-      ref.invalidate(quotesProvider);
-      ref.invalidate(lastSyncTimeProvider);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(result.message),
-            duration: const Duration(seconds: 4),
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: result.success ? const Color(0xFF0D9488) : const Color(0xFFEF4444),
-          ),
-        );
-      }
     }
   }
 

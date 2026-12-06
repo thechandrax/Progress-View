@@ -528,12 +528,12 @@ class CentralAlertEngine:
                 sym = str(rule.get("symbol") or "").upper()
                 ex = str(rule.get("exchange") or "NSE").upper()
                 tok = str(rule.get("angel_token") or "")
-                quotes = await self.hub.get_quotes([sym], exchanges={sym: ex}, tokens={sym: tok} if tok else None)
+                quotes, tf_lists = await asyncio.gather(
+                    self.hub.get_quotes([sym], exchanges={sym: ex}, tokens={sym: tok} if tok else None),
+                    asyncio.gather(*(self.hub.get_candles(sym, tf=tf, exchange=ex, token=tok or None) for tf in req_tfs)),
+                )
                 q = quotes.get(sym)
-                bars_by_tf = {
-                    tf: await self.hub.get_candles(sym, tf=tf, exchange=ex, token=tok or None)
-                    for tf in req_tfs
-                }
+                bars_by_tf = dict(zip(req_tfs, tf_lists))
                 prev_v = float(rule["last_evaluated_value"]) if rule.get("last_evaluated_value") is not None else None
                 res = evaluate_target(
                     symbol=sym,
@@ -577,19 +577,22 @@ class CentralAlertEngine:
                 ex_map = {s: grp_ex for s in group_syms}
                 quotes = await self.hub.get_quotes(group_syms, exchanges=ex_map, tokens=grp_tokens)
 
-                for sym_raw in group_syms:
+                sem = asyncio.Semaphore(8)
+
+                async def _eval_group_member(sym_raw: Any) -> Optional[tuple[str, str, str, dict[str, Any]]]:
                     sym = str(sym_raw).strip().upper()
                     if not sym:
-                        continue
+                        return None
                     if freq == "once" and grp_bars.get(sym) == "ONCE_DONE":
-                        continue
+                        return None
                     ex = grp_ex if grp_ex in ("CRYPTO", "US") else ("BSE" if sym == "SENSEX" else "NSE")
                     tok = str(grp_tokens.get(sym) or "")
                     q = quotes.get(sym)
-                    bars_by_tf = {
-                        tf: await self.hub.get_candles(sym, tf=tf, exchange=ex, token=tok or None)
-                        for tf in req_tfs
-                    }
+                    async with sem:
+                        tf_lists = await asyncio.gather(
+                            *(self.hub.get_candles(sym, tf=tf, exchange=ex, token=tok or None) for tf in req_tfs)
+                        )
+                    bars_by_tf = dict(zip(req_tfs, tf_lists))
                     prev_v = float(grp_vals[sym]) if sym in grp_vals and grp_vals[sym] is not None else None
                     res = evaluate_target(
                         symbol=sym,
@@ -603,6 +606,16 @@ class CentralAlertEngine:
                         is_group=True,
                         zero_fake_override=zero_fake,
                     )
+                    if res.get("matched") and res.get("log") and "d1" not in bars_by_tf:
+                        d1_lazy = await self.hub.get_candles(sym, tf="d1", exchange=ex, token=tok or None)
+                        _append_daily_rsi_if_missing(res["log"], d1_lazy)
+                    return sym, ex, tok, res
+
+                member_outcomes = await asyncio.gather(*(_eval_group_member(s) for s in group_syms))
+                for outcome in member_outcomes:
+                    if not outcome:
+                        continue
+                    sym, ex, _tok, res = outcome
                     grp_armed[sym] = bool(res.get("next_armed_locked", False))
                     if res.get("display_value") is not None:
                         grp_vals[sym] = res["display_value"]
@@ -613,9 +626,6 @@ class CentralAlertEngine:
                         grp_bars[sym] = "ONCE_DONE" if freq == "once" else str(res.get("bar_iso") or "")
                         rule["last_triggered_at"] = res["now_iso"]
                         lg = res["log"]
-                        if "d1" not in bars_by_tf:
-                            d1_lazy = await self.hub.get_candles(sym, tf="d1", exchange=ex, token=tok or None)
-                            _append_daily_rsi_if_missing(lg, d1_lazy)
                         fired_logs.append(lg)
                         await self._dispatch_notification(fcm_token, dev_id, lg, ex, str(rule.get("timeframe") or "m1"))
 
