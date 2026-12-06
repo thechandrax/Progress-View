@@ -1,0 +1,1254 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:stock_tracker/app.dart';
+import 'package:stock_tracker/core/indicators/technical_indicators.dart';
+import 'package:stock_tracker/core/journal/trade_journal_service.dart';
+import 'package:stock_tracker/core/notifications/technical_alert_service.dart';
+import 'package:stock_tracker/core/sync/central_server_client.dart';
+import 'package:stock_tracker/models/candle.dart';
+import 'package:stock_tracker/models/quote.dart';
+import 'package:stock_tracker/models/technical_alert.dart';
+import 'package:stock_tracker/screens/alerts_screen.dart';
+import 'package:stock_tracker/screens/screener_screen.dart';
+import 'package:stock_tracker/screens/stock_chart_screen.dart';
+import 'package:stock_tracker/screens/trade_journal_screen.dart';
+import 'package:stock_tracker/widgets/interactive_candle_chart.dart';
+
+List<Candle> _candlesFromCloses(List<double> closes) {
+  final start = DateTime(2026, 12, 4, 9, 15);
+  return [
+    for (int i = 0; i < closes.length; i++)
+      Candle(
+        timestamp: start.add(Duration(minutes: i)),
+        open: closes[i],
+        high: closes[i],
+        low: closes[i],
+        close: closes[i],
+        volume: 1000,
+      ),
+  ];
+}
+
+void main() {
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  group('TechnicalIndicators tests', () {
+    test('Wilder RSI computes oversold & overbought transitions accurately', () {
+      // Steady uptrend -> RSI near 100, then sharp drop -> RSI crosses below 30
+      final uptrend = List<double>.generate(16, (i) => 100.0 + i * 2.0);
+      final upSnap = TechnicalIndicators.computeWilderRsi(_candlesFromCloses(uptrend), period: 14);
+      expect(upSnap, isNotNull);
+      expect(upSnap!.current, closeTo(100.0, 0.01));
+
+      final downtrend = [
+        ...List<double>.generate(15, (i) => 200.0),
+        198.0,
+        195.0,
+        190.0,
+        184.0,
+        175.0,
+        165.0,
+      ];
+      final downSnap = TechnicalIndicators.computeWilderRsi(_candlesFromCloses(downtrend), period: 14);
+      expect(downSnap, isNotNull);
+      expect(downSnap!.current, 0.0);
+    });
+
+    test('EMA computes smoothed exponential average accurately', () {
+      final closes = List<double>.generate(25, (i) => 100.0 + i);
+      final ema = TechnicalIndicators.computeEma(_candlesFromCloses(closes), period: 9);
+      expect(ema, isNotNull);
+      expect(ema!.previous, isNotNull);
+      expect(ema.current, greaterThan(ema.previous!));
+      // Last close is 124; EMA(9) lags upward linear trend by 4 steps = 120
+      expect(ema.current, closeTo(120.0, 0.25));
+    });
+  });
+
+  group('TechnicalAlertService evaluation tests', () {
+    test('1m RSI Crossing Down 30 triggers once and disables OnlyOnce rule', () {
+      // 25 warmup bars (RSI > 30), then drop pulling RSI cleanly below 30 without exceeding 25% spike limit
+      final closes = [
+        ...List<double>.filled(24, 100.0),
+        102.0,
+        103.0,
+        104.0,
+        92.0, // ~11.5% drop pulls RSI(14) sharply under 30 while staying within sanity band
+      ];
+      final candles = _candlesFromCloses(closes);
+      final rule = TechnicalAlertRule(
+        id: 'rsi_test_1',
+        symbol: 'RELIANCE',
+        type: TechnicalAlertType.rsi,
+        condition: AlertCondition.crossingDown,
+        timeframe: AlertTimeframe.m1,
+        targetValue: 30.0,
+        frequency: AlertFrequency.once,
+        createdAt: DateTime(2026, 12, 4, 9, 15),
+      );
+
+      final outcome = TechnicalAlertService.instance.evaluateRule(rule, candles);
+      expect(outcome.triggerLog, isNotNull);
+      expect(outcome.triggerLog!.symbol, 'RELIANCE');
+      expect(outcome.triggerLog!.timeframe, '1m');
+      expect(outcome.updatedRule.enabled, isFalse);
+      expect(outcome.updatedRule.lastTriggeredAt, isNotNull);
+    });
+
+    test('Zero Fake Alert Guards block short warmup, forming candle spikes, and >25% outliers', () {
+      final now = DateTime(2026, 12, 4, 10, 0, 30);
+
+      // 1. Short warmup (< 22 bars for RSI(14)) must NOT fire
+      final shortCandles = _candlesFromCloses([100, 101, 102, 103, 90, 88, 85, 82, 80, 78, 76, 75, 74, 73, 72, 70]);
+      final rsiRule = TechnicalAlertRule(
+        id: 'guard_warmup',
+        symbol: 'CAMS',
+        type: TechnicalAlertType.rsi,
+        condition: AlertCondition.lessThan,
+        timeframe: AlertTimeframe.m1,
+        targetValue: 40.0,
+        createdAt: DateTime(2026, 12, 4, 9, 15),
+      );
+      expect(TechnicalAlertService.instance.evaluateRule(rsiRule, shortCandles, now: now).triggerLog, isNull);
+
+      // 2. Actively forming candle spike (bar timestamp 10:00:00 when now=10:00:30) is skipped under confirmOnCandleClose
+      final closedStart = DateTime(2026, 12, 4, 9, 30);
+      final formingCandles = [
+        for (int i = 0; i < 30; i++)
+          Candle(
+            timestamp: closedStart.add(Duration(minutes: i)),
+            open: 100.0 + i * 0.2,
+            high: 100.5 + i * 0.2,
+            low: 99.8 + i * 0.2,
+            close: 100.0 + i * 0.2,
+          ),
+        Candle(
+          timestamp: DateTime(2026, 12, 4, 10, 0, 0),
+          open: 106.0,
+          high: 106.0,
+          low: 85.0,
+          close: 85.0, // forming spike inside 10:00 bar
+        ),
+      ];
+      final formingOutcome = TechnicalAlertService.instance.evaluateRule(rsiRule, formingCandles, now: now);
+      expect(formingOutcome.triggerLog, isNull);
+
+      // 3. >25% single-bar 1m glitch outlier must NOT fire
+      final glitchCandles = _candlesFromCloses([
+        ...List<double>.filled(26, 734.0),
+        400.0, // corrupted glitch drop > 45% in one 1m bar
+      ]);
+      expect(TechnicalAlertService.instance.evaluateRule(rsiRule, glitchCandles, now: now).triggerLog, isNull);
+    });
+
+    test('Multi-Condition Combo Alert requires ALL checked conditions (Price + RSI + EMA) together', () {
+      // Price drops softly to ~95 -> Price <= 96 (TRUE) AND RSI < 40 (TRUE), but Price is NOT > EMA(20) -> fails!
+      final baseCloses = [
+        ...List<double>.filled(25, 100.0),
+        99.0,
+        98.0,
+        96.0,
+      ];
+      final candles = _candlesFromCloses(baseCloses);
+      final comboPartialFail = TechnicalAlertRule(
+        id: 'combo_1',
+        symbol: 'CAMS',
+        type: TechnicalAlertType.combo,
+        condition: AlertCondition.lessThan,
+        timeframe: AlertTimeframe.m1,
+        targetValue: 0,
+        usePriceCondition: true,
+        priceCondition: AlertCondition.lessThan,
+        priceTarget: 740.0,
+        useRsiCondition: true,
+        rsiCondition: AlertCondition.lessThan,
+        rsiTarget: 45.0,
+        useEmaCondition: true,
+        emaCondition: AlertCondition.greaterThan, // Price > EMA(20) is FALSE when dropping
+        emaPeriod: 20,
+        createdAt: DateTime(2026, 12, 4, 9, 15),
+      );
+      expect(
+        TechnicalAlertService.instance.evaluateRule(
+          comboPartialFail,
+          candles,
+          liveQuote: Quote(symbol: 'CAMS.NS', ltp: 96.0, prevClose: 100.0, fetchedAt: DateTime.now()),
+        ).triggerLog,
+        isNull,
+      );
+
+      // Now test Price <= 100 AND RSI <= 50 AND Price < EMA(20) -> ALL 3 match -> FIRES!
+      final comboAllMatch = comboPartialFail.copyWith(
+        emaCondition: AlertCondition.lessThan,
+      );
+      final outcome = TechnicalAlertService.instance.evaluateRule(
+        comboAllMatch,
+        candles,
+        liveQuote: Quote(symbol: 'CAMS.NS', ltp: 96.0, prevClose: 100.0, fetchedAt: DateTime.now()),
+      );
+      expect(outcome.triggerLog, isNotNull);
+      expect(outcome.triggerLog!.symbol, 'CAMS');
+    });
+
+    test('Price vs EMA(20) Crossing Up detects crossover cleanly', () {
+      // Stay flat for 25 warmup bars, dip below EMA(20), then cross above EMA(20)
+      final closes = [
+        ...List<double>.filled(25, 100.0),
+        98.0,
+        104.0,
+      ];
+      final candles = _candlesFromCloses(closes);
+      final rule = TechnicalAlertRule(
+        id: 'ema_price_1',
+        symbol: 'TCS',
+        type: TechnicalAlertType.emaPrice,
+        condition: AlertCondition.crossingUp,
+        timeframe: AlertTimeframe.m1,
+        targetValue: 0,
+        emaPeriod: 20,
+        frequency: AlertFrequency.perCandle,
+        createdAt: DateTime(2026, 12, 4, 9, 15),
+      );
+
+      final outcome = TechnicalAlertService.instance.evaluateRule(
+        rule,
+        candles,
+        liveQuote: Quote(symbol: 'TCS.NS', ltp: 104.0, prevClose: 100.0, fetchedAt: DateTime.now()),
+      );
+      expect(outcome.triggerLog, isNotNull);
+      expect(outcome.updatedRule.enabled, isTrue); // OncePerCandle keeps active
+
+      // Re-evaluating the exact same candle bar must not double-trigger
+      final secondPass = TechnicalAlertService.instance.evaluateRule(
+        outcome.updatedRule,
+        candles,
+        liveQuote: Quote(symbol: 'TCS.NS', ltp: 104.5, prevClose: 100.0, fetchedAt: DateTime.now()),
+      );
+      expect(secondPass.triggerLog, isNull);
+    });
+
+    test('EMA(9) crossing above EMA(20) triggers crossover alert', () {
+      // Steady low baseline then sharp breakout bar so EMA(9) crosses above EMA(20)
+      final closes = [
+        ...List<double>.filled(24, 100.0),
+        125.0,
+      ];
+      final candles = _candlesFromCloses(closes);
+      final rule = TechnicalAlertRule(
+        id: 'ema_cross_1',
+        symbol: 'NIFTY',
+        type: TechnicalAlertType.emaCross,
+        condition: AlertCondition.crossingUp,
+        timeframe: AlertTimeframe.m1,
+        targetValue: 0,
+        emaPeriod: 9,
+        emaSlowPeriod: 20,
+        frequency: AlertFrequency.once,
+        createdAt: DateTime(2026, 12, 4, 9, 15),
+      );
+
+      final snapFast = TechnicalIndicators.computeEma(candles, period: 9)!;
+      final snapSlow = TechnicalIndicators.computeEma(candles, period: 20)!;
+      expect(snapFast.previous, closeTo(snapSlow.previous!, 0.01));
+      expect(snapFast.current, greaterThan(snapSlow.current));
+
+      final outcome = TechnicalAlertService.instance.evaluateRule(rule, candles);
+      expect(outcome.triggerLog, isNotNull);
+      expect(outcome.updatedRule.enabled, isFalse);
+    });
+
+    test('Multi-Timeframe Combo evaluates 3m RSI + 1D RSI + 3m EMA(9/21) simultaneously', () {
+      // 3m series: sustained drop (oversold) then bounce bar so RSI > 30 & EMA9 < EMA21 or bullish uptrend
+      // Build 3m uptrend bars so EMA(9) > EMA(21) AND RSI recovers
+      final m3Closes = [
+        ...List<double>.generate(18, (i) => 105.0 - i * 0.6), // gradual drift down
+        94.0,
+        93.0,
+        95.0,
+        99.0,
+        104.0,
+        109.0,
+        114.0,
+        118.0, // sustained bounce: 26 bars total, EMA(9) > EMA(21) cleanly
+      ];
+      final d1Uptrend = List<double>.generate(28, (i) => 100.0 + i * 2.5); // 1D RSI >> 60
+      final d1Downtrend = List<double>.generate(28, (i) => 200.0 - i * 2.5); // 1D RSI << 40
+
+      final m3Candles = _candlesFromCloses(m3Closes);
+      final m3Rsi = TechnicalIndicators.computeWilderRsi(m3Candles, period: 14)!;
+      final m3Fast = TechnicalIndicators.computeEma(m3Candles, period: 9)!;
+      final m3Slow = TechnicalIndicators.computeEma(m3Candles, period: 21)!;
+      expect(m3Fast.current, greaterThan(m3Slow.current));
+
+      final rule = TechnicalAlertRule(
+        id: 'mtf_combo_1',
+        symbol: 'CAMS',
+        type: TechnicalAlertType.combo,
+        condition: AlertCondition.greaterThan,
+        timeframe: AlertTimeframe.m3,
+        targetValue: 0,
+        rsiPeriod: 14,
+        emaPeriod: 9,
+        emaSlowPeriod: 21,
+        useRsiCondition: true,
+        rsiTimeframe: AlertTimeframe.m3,
+        rsiCondition: AlertCondition.greaterThan,
+        rsiTarget: (m3Rsi.current - 5.0).clamp(1.0, 99.0),
+        useRsi2Condition: true,
+        rsi2Timeframe: AlertTimeframe.d1,
+        rsi2Period: 14,
+        rsi2Condition: AlertCondition.greaterThan,
+        rsi2Target: 60.0,
+        useEmaCondition: true,
+        emaTimeframe: AlertTimeframe.m3,
+        emaIsCross: true,
+        emaCondition: AlertCondition.greaterThan,
+        createdAt: DateTime(2026, 12, 4, 9, 15),
+      );
+
+      // Should NOT fire if 1D RSI fails even when 3m conditions match
+      final fail1D = TechnicalAlertService.instance.evaluateRule(
+        rule,
+        m3Candles,
+        candlesByTimeframe: {
+          AlertTimeframe.m3: m3Candles,
+          AlertTimeframe.d1: _candlesFromCloses(d1Downtrend),
+        },
+      );
+      expect(fail1D.triggerLog, isNull);
+
+      // FIRES when 3m RSI + 1D RSI >= 60 + 3m EMA(9) > EMA(21) ALL align!
+      final passAll = TechnicalAlertService.instance.evaluateRule(
+        rule,
+        m3Candles,
+        candlesByTimeframe: {
+          AlertTimeframe.m3: m3Candles,
+          AlertTimeframe.d1: _candlesFromCloses(d1Uptrend),
+        },
+      );
+      expect(passAll.triggerLog, isNotNull);
+      expect(passAll.triggerLog!.timeframe, '3m+1D');
+    });
+
+    test('StockGroup and Group MTF rule serialize cleanly', () {
+      final grp = StockGroup(
+        id: 'grp_20',
+        name: 'Swing 20',
+        symbols: const ['RELIANCE', 'TCS', 'CAMS'],
+        tokens: const {'CAMS': '342', 'RELIANCE': '2885'},
+        createdAt: DateTime(2026, 12, 4, 9, 0),
+        updatedAt: DateTime(2026, 12, 4, 9, 0),
+      );
+      final restoredGrp = StockGroup.fromMap(grp.toMap());
+      expect(restoredGrp.name, 'Swing 20');
+      expect(restoredGrp.symbols, ['RELIANCE', 'TCS', 'CAMS']);
+      expect(restoredGrp.tokens['CAMS'], '342');
+
+      final grpRule = TechnicalAlertRule(
+        id: 'grp_rule_1',
+        symbol: 'RELIANCE',
+        groupId: grp.id,
+        groupName: grp.name,
+        groupSymbols: grp.symbols,
+        groupTokens: grp.tokens,
+        type: TechnicalAlertType.combo,
+        condition: AlertCondition.greaterThan,
+        timeframe: AlertTimeframe.m3,
+        targetValue: 0,
+        useRsiCondition: true,
+        rsiTimeframe: AlertTimeframe.m3,
+        rsiCondition: AlertCondition.crossingUp,
+        rsiTarget: 30,
+        useRsi2Condition: true,
+        rsi2Timeframe: AlertTimeframe.d1,
+        rsi2Condition: AlertCondition.greaterThan,
+        rsi2Target: 60,
+        useEmaCondition: true,
+        emaTimeframe: AlertTimeframe.m3,
+        emaIsCross: true,
+        emaPeriod: 9,
+        emaSlowPeriod: 21,
+        emaCondition: AlertCondition.crossingUp,
+        createdAt: DateTime(2026, 12, 4, 9, 15),
+      );
+      final decoded = TechnicalAlertRule.fromMap(grpRule.toMap());
+      expect(decoded.isGroupRule, isTrue);
+      expect(decoded.groupSymbols.length, 3);
+      expect(decoded.effectiveRsiTimeframe, AlertTimeframe.m3);
+      expect(decoded.effectiveRsi2Timeframe, AlertTimeframe.d1);
+      expect(decoded.requiredTimeframes, {AlertTimeframe.m3, AlertTimeframe.d1});
+    });
+
+    test('Crypto (BTCUSDT) & US Stocks (AAPL) use USD currency and evaluate 24x7 cleanly', () {
+      final closes = List<double>.generate(28, (i) => 50000.0 + i * 100.0);
+      final candles = _candlesFromCloses(closes);
+      final btcRule = TechnicalAlertRule(
+        id: 'btc_1',
+        symbol: 'BTCUSDT',
+        exchange: 'CRYPTO',
+        type: TechnicalAlertType.price,
+        condition: AlertCondition.greaterThan,
+        timeframe: AlertTimeframe.m1,
+        targetValue: 50500.0,
+        createdAt: DateTime(2026, 12, 4, 22, 10),
+      );
+      expect(btcRule.isCrypto, isTrue);
+      expect(btcRule.currencySymbol, r'$');
+      expect(btcRule.summaryDescription, contains(r'$50500.00'));
+
+      final outcome = TechnicalAlertService.instance.evaluateRule(
+        btcRule,
+        candles,
+        liveQuote: Quote(symbol: 'BTCUSDT', ltp: 50800.0, prevClose: 50000.0, fetchedAt: DateTime.now()),
+      );
+      expect(outcome.triggerLog, isNotNull);
+      expect(outcome.triggerLog!.message, contains(r'$50800.00'));
+
+      final usRule = TechnicalAlertRule(
+        id: 'us_1',
+        symbol: 'AAPL',
+        exchange: 'US',
+        type: TechnicalAlertType.price,
+        condition: AlertCondition.lessThan,
+        timeframe: AlertTimeframe.m1,
+        targetValue: 340.0,
+        createdAt: DateTime(2026, 12, 4, 22, 10),
+      );
+      expect(usRule.isUsStock, isTrue);
+      expect(usRule.currencySymbol, r'$');
+    });
+  });
+
+  testWidgets('HomeShell renders new Alerts bottom tab and Crypto & US sub-tab cleanly', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: ProgressPlusApp(),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Alerts'), findsOneWidget);
+    await tester.tap(find.text('Alerts'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('Premium Alert'), findsOneWidget);
+    expect(find.text('Angel One 1m Alert Monitor'), findsNothing);
+    expect(find.text('Add Alert'), findsOneWidget);
+    expect(find.text('Groups (0)'), findsOneWidget);
+    expect(find.text('Crypto & US'), findsOneWidget);
+
+    await tester.tap(find.text('Crypto & US'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Crypto 24×7 (BTCUSDT)'), findsOneWidget);
+    expect(find.text('US Stocks (AAPL, TSLA)'), findsOneWidget);
+    expect(find.text('BTCUSDT'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.tune_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Angel One SmartAPI'), findsOneWidget);
+    expect(find.text('Angel One 1m Alert Monitor'), findsOneWidget);
+    expect(find.text('Background Alerts & Group Scanner (App Closed)'), findsOneWidget);
+    expect(find.text('NSE Market Hours Only'), findsOneWidget);
+    expect(find.text('Zero Fake Alert Guard (Candle Close)'), findsOneWidget);
+  });
+
+  testWidgets('InteractiveCandleChart renders candlesticks, EMA overlays, and RSI pane cleanly', (WidgetTester tester) async {
+    final candles = _candlesFromCloses(List<double>.generate(35, (i) => 100.0 + (i % 7) - 3));
+    final rsiSeries = TechnicalIndicators.computeRsiSeries(candles, period: 14);
+    final emaSeries = TechnicalIndicators.computeEmaSeries(candles, period: 20);
+    expect(rsiSeries.length, candles.length);
+    expect(emaSeries.length, candles.length);
+    expect(rsiSeries.last, isNotNull);
+    expect(emaSeries.last, isNotNull);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: InteractiveCandleChart(
+            candles: candles,
+            emaPeriods: const {9, 20},
+            showRsiPane: true,
+            referenceLines: const [
+              ChartPriceLine(price: 100.5, label: 'Avg', color: Color(0xFF0284C7)),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(InteractiveCandleChart), findsOneWidget);
+    expect(find.textContaining('RSI(14):'), findsOneWidget);
+  });
+
+  testWidgets('InteractiveCandleChart renders Dark Pro Heikin Ashi, BB(20), VWAP, and MACD cleanly', (WidgetTester tester) async {
+    final candles = _candlesFromCloses(List<double>.generate(45, (i) => 100.0 + (i * 0.8) + (i % 5) - 2));
+
+    final ha = TechnicalIndicators.toHeikinAshi(candles);
+    expect(ha.length, candles.length);
+
+    final bb = TechnicalIndicators.computeBollingerBands(candles, period: 20);
+    expect(bb.last, isNotNull);
+    expect(bb.last!.upper, greaterThan(bb.last!.middle));
+    expect(bb.last!.middle, greaterThan(bb.last!.lower));
+
+    final vwap = TechnicalIndicators.computeVwapSeries(candles);
+    expect(vwap.last, isNotNull);
+
+    final macd = TechnicalIndicators.computeMacdSeries(candles);
+    expect(macd.last, isNotNull);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: InteractiveCandleChart(
+            candles: candles,
+            chartStyle: ChartStyle.heikinAshi,
+            emaPeriods: const {9, 21},
+            showBollinger: true,
+            showVwap: true,
+            showRsiPane: true,
+            showMacdPane: true,
+            isDarkTheme: true,
+            watermarkText: 'BTCUSDT',
+            currencySymbol: r'$',
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(InteractiveCandleChart), findsOneWidget);
+    expect(find.textContaining('MACD:'), findsOneWidget);
+    expect(find.textContaining('RSI(14):'), findsOneWidget);
+
+    // Drag right-side price scale vertically -> unlocks manual Y-zoom and shows 'Auto' reset pill
+    final chartBox = tester.getRect(find.byType(InteractiveCandleChart));
+    final rightAxisCenter = Offset(chartBox.right - 20, chartBox.center.dy);
+    await tester.dragFrom(rightAxisCenter, const Offset(0, -60));
+    await tester.pump();
+    expect(find.text('Auto'), findsOneWidget);
+
+    // Tapping 'Auto' restores auto-fit Y-scale cleanly
+    await tester.tap(find.text('Auto'));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Auto'), findsNothing);
+  });
+
+  test('Pine Trigger Band crossAndReset hysteresis + Between (72-85) + isPriceDown works accurately', () {
+    // Craft 1D candles whose Wilder RSI(14) sits cleanly in [72, 85] AND whose latest close < prev close
+    // Alternating +3 / -0.8 bars puts Wilder RSI in the ~78 zone cleanly while final -1.0 satisfies isPriceDown
+    final d1Closes = <double>[100];
+    for (int i = 1; i <= 24; i++) {
+      d1Closes.add(d1Closes.last + (i % 4 == 0 ? -0.9 : 2.2));
+    }
+    d1Closes.add(d1Closes.last - 1.2); // final red bar so curr < prevClose (~ -0.9%) and RSI ~ 74-81
+    final d1Candles = _candlesFromCloses(d1Closes);
+    final d1RsiCheck = TechnicalIndicators.computeWilderRsi(d1Candles, period: 14)!;
+    expect(d1RsiCheck.current, inInclusiveRange(72.0, 85.0));
+
+    // Craft 3m candles so RSI transitions:
+    // Sequence: rise then drop -> RSI < 45 -> rise sharply -> crosses up above 45 (FIRE #1, LOCKED)
+    final m3Base = <double>[100, 102, 104, 106, 108, 110, 112, 114, 116, 118, 120, 122, 124, 126, 128];
+    // Pullback to push 3m RSI cleanly below 45
+    m3Base.addAll([125, 122, 119, 116, 113, 110, 107, 104, 100]);
+    final preCrossRsi = TechnicalIndicators.computeWilderRsi(_candlesFromCloses(m3Base), period: 14)!;
+    expect(preCrossRsi.current, lessThan(45.0));
+
+    // Now push up cleanly in 1 bar -> crosses from <45 to >45!
+    final crossCloses = [...m3Base, 118.0];
+    final crossRsi = TechnicalIndicators.computeWilderRsi(_candlesFromCloses(crossCloses), period: 14)!;
+    expect(crossRsi.previous, lessThanOrEqualTo(45.0));
+    expect(crossRsi.current, greaterThan(45.0));
+
+    final rule = TechnicalAlertRule(
+      id: 'pine_band_1',
+      symbol: 'TCS',
+      type: TechnicalAlertType.combo,
+      condition: AlertCondition.greaterThan,
+      targetValue: 0,
+      frequency: AlertFrequency.crossAndReset,
+      confirmOnCandleClose: false,
+      useRsiCondition: true,
+      rsiTimeframe: AlertTimeframe.m3,
+      rsiCondition: AlertCondition.crossingUp,
+      rsiTarget: 45,
+      rsiResetBelow: 45,
+      useRsi2Condition: true,
+      rsi2Timeframe: AlertTimeframe.d1,
+      rsi2Condition: AlertCondition.between,
+      rsi2Target: 72,
+      rsi2TargetMax: 85,
+      usePriceDownCondition: true,
+      minPriceDownPct: 0.2,
+      useEmaCondition: false,
+      createdAt: DateTime(2026, 4, 1),
+    );
+
+    final svc = TechnicalAlertService.instance;
+
+    // 1. Crosses up 45 + 1D RSI in [72, 85] + Price Down -> FIRES and ARMS lock
+    final res1 = svc.evaluateRule(
+      rule,
+      _candlesFromCloses(crossCloses),
+      candlesByTimeframe: {
+        AlertTimeframe.m3: _candlesFromCloses(crossCloses),
+        AlertTimeframe.d1: d1Candles,
+      },
+    );
+    expect(res1.triggerLog, isNotNull);
+    expect(res1.updatedRule.isArmedLocked, isTrue);
+    expect(res1.triggerLog!.message, contains('Dn:'));
+
+    // 2. Drops slightly to stay above 45 (or stays >= 45) -> stays LOCKED & does NOT fire
+    final aboveCloses = [...crossCloses, 122.0];
+    final res2 = svc.evaluateRule(
+      res1.updatedRule,
+      _candlesFromCloses(aboveCloses),
+      candlesByTimeframe: {
+        AlertTimeframe.m3: _candlesFromCloses(aboveCloses),
+        AlertTimeframe.d1: d1Candles,
+      },
+    );
+    expect(res2.triggerLog, isNull);
+    expect(res2.updatedRule.isArmedLocked, isTrue);
+
+    // 3. Drops below reset threshold (< 45) -> UNLOCKS flag
+    final dropBelowCloses = [...aboveCloses, 115.0, 111.0, 107.0, 102.0];
+    final droppedRsi = TechnicalIndicators.computeWilderRsi(_candlesFromCloses(dropBelowCloses), period: 14)!;
+    expect(droppedRsi.current, lessThan(45.0));
+
+    final res3 = svc.evaluateRule(
+      res2.updatedRule,
+      _candlesFromCloses(dropBelowCloses),
+      candlesByTimeframe: {
+        AlertTimeframe.m3: _candlesFromCloses(dropBelowCloses),
+        AlertTimeframe.d1: d1Candles,
+      },
+    );
+    expect(res3.triggerLog, isNull);
+    expect(res3.updatedRule.isArmedLocked, isFalse);
+
+    // 4. Crosses back up above 45 again in 1 bar (< 25% outlier guard) -> RE-FIRES & RE-ARMS lock!
+    final reCrossCloses = [...dropBelowCloses, 118.0];
+    final reCrossRsi = TechnicalIndicators.computeWilderRsi(_candlesFromCloses(reCrossCloses), period: 14)!;
+    expect(reCrossRsi.previous, lessThanOrEqualTo(45.0));
+    expect(reCrossRsi.current, greaterThan(45.0));
+
+    final res4 = svc.evaluateRule(
+      res3.updatedRule,
+      _candlesFromCloses(reCrossCloses),
+      candlesByTimeframe: {
+        AlertTimeframe.m3: _candlesFromCloses(reCrossCloses),
+        AlertTimeframe.d1: d1Candles,
+      },
+    );
+    expect(res4.triggerLog, isNotNull);
+    expect(res4.updatedRule.isArmedLocked, isTrue);
+  });
+
+  testWidgets('Chart supports distinct EMA9 vs EMA21 colors, custom EMA overrides, SuperTrend, Pivots, Fib & Patterns', (WidgetTester tester) async {
+    expect(
+      InteractiveCandleChart.colorForEma(9).toARGB32(),
+      isNot(equals(InteractiveCandleChart.colorForEma(21).toARGB32())),
+    );
+    const customGold = Color(0xFFFFD700);
+    expect(
+      InteractiveCandleChart.colorForEma(9, customColors: const {9: customGold}),
+      equals(customGold),
+    );
+
+    final candles = _candlesFromCloses(List<double>.generate(40, (i) => 200.0 + (i * 1.1) + ((i % 4 == 0) ? -3.0 : 1.5)));
+    final st = TechnicalIndicators.computeSuperTrendSeries(candles, period: 10, multiplier: 3.0);
+    expect(st.last, isNotNull);
+
+    final pivots = TechnicalIndicators.computePivotLevels(candles);
+    expect(pivots, isNotNull);
+    expect(pivots!.r1, greaterThan(pivots.pp));
+    expect(pivots.s1, lessThan(pivots.pp));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: InteractiveCandleChart(
+            candles: candles,
+            emaPeriods: const {9, 21, 34},
+            customEmaColors: const {34: customGold},
+            showSuperTrend: true,
+            showPivots: true,
+            showFibonacci: true,
+            showPatterns: true,
+            showRsiPane: true,
+            isDarkTheme: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(InteractiveCandleChart), findsOneWidget);
+    expect(find.textContaining('ST:'), findsOneWidget);
+    expect(find.textContaining('E34:'), findsOneWidget);
+  });
+
+  testWidgets('InteractiveCandleChart pans UP/DOWN inside SingleChildScrollView & moves last candle into middle', (WidgetTester tester) async {
+    final candles = _candlesFromCloses(List<double>.generate(60, (i) => 150.0 + (i * 0.5)));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Column(
+              children: [
+                InteractiveCandleChart(
+                  candles: candles,
+                  isDarkTheme: true,
+                ),
+                const SizedBox(height: 600),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // Drag vertically directly inside chart plot inside a SingleChildScrollView -> vertical pan works & shows 'Auto'
+    final chartBox = tester.getRect(find.byType(InteractiveCandleChart));
+    final plotCenter = Offset(chartBox.left + (chartBox.width - 80) * 0.5, chartBox.center.dy);
+    await tester.dragFrom(plotCenter, const Offset(0, -80));
+    await tester.pump();
+    expect(find.text('Auto'), findsOneWidget);
+
+    // Drag horizontally right -> shifts view into history & shows 'Live' reset button to return to center-right
+    await tester.dragFrom(plotCenter, const Offset(100, 0));
+    await tester.pump();
+    expect(find.text('Live'), findsOneWidget);
+
+    await tester.tap(find.text('Live'));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Live'), findsNothing);
+  });
+
+  testWidgets('StockChartScreen renders India, Crypto (BTCUSDT), and US Stocks (AAPL) switcher cleanly', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(
+          home: StockChartScreen(symbol: 'BTCUSDT', exchange: 'CRYPTO'),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('BTCUSDT Pro Chart'), findsOneWidget);
+    expect(find.text('India'), findsOneWidget);
+    expect(find.text('Crypto'), findsOneWidget);
+    expect(find.text('US Stocks'), findsOneWidget);
+
+    // Switch to US Stocks -> loads AAPL Pro Chart
+    await tester.tap(find.text('US Stocks'));
+    await tester.pump();
+    expect(find.text('AAPL Pro Chart'), findsOneWidget);
+
+    // Switch to India -> loads RELIANCE Pro Chart
+    await tester.tap(find.text('India'));
+    await tester.pump();
+    expect(find.text('RELIANCE Pro Chart'), findsOneWidget);
+  });
+
+  test('ATR, ADX, StochRSI, VolumeProfile & TradeJournal stats calculate accurately', () async {
+    final candles = _candlesFromCloses(
+      List<double>.generate(45, (i) => 100.0 + (i * 0.9) + ((i % 3 == 0) ? -1.4 : 0.8)),
+    );
+    final atr = TechnicalIndicators.computeAtrSeries(candles, period: 14);
+    expect(atr.last, isNotNull);
+    expect(atr.last!, greaterThan(0));
+
+    final adx = TechnicalIndicators.computeAdxSeries(candles, period: 14);
+    expect(adx.last, isNotNull);
+    expect(adx.last!.adx, inInclusiveRange(0.0, 100.0));
+
+    final stochRsi = TechnicalIndicators.computeStochRsiSeries(candles);
+    expect(stochRsi.last, isNotNull);
+    expect(stochRsi.last!.k, inInclusiveRange(0.0, 100.0));
+
+    final vpvr = TechnicalIndicators.computeVolumeProfile(candles, bins: 12);
+    expect(vpvr, isNotNull);
+    expect(vpvr!.buckets.length, 12);
+    expect(vpvr.pocPrice, greaterThan(95.0));
+
+    final entries = [
+      TradeJournalEntry(
+        id: 't1',
+        symbol: 'RELIANCE',
+        side: 'BUY',
+        entryPrice: 100,
+        exitPrice: 112,
+        stopLoss: 96,
+        qty: 10,
+        setupTag: 'RSI Pullback',
+        closedAt: DateTime(2026, 12, 4, 10, 0),
+      ),
+      TradeJournalEntry(
+        id: 't2',
+        symbol: 'BTCUSDT',
+        exchange: 'CRYPTO',
+        side: 'SELL',
+        entryPrice: 200,
+        exitPrice: 205,
+        stopLoss: 205,
+        qty: 4,
+        setupTag: 'Scalp',
+        closedAt: DateTime(2026, 12, 4, 11, 0),
+      ),
+    ];
+    final stats = TradeJournalService.computeStats(entries);
+    expect(stats.total, 2);
+    expect(stats.wins, 1);
+    expect(stats.losses, 1);
+    expect(stats.winRate, closeTo(50.0, 0.01));
+    expect(stats.netPnl, closeTo(100.0, 0.01)); // +120 - 20 = +100
+    expect(stats.avgR, closeTo(1.0, 0.01)); // (+3R + (-1R)) / 2 = 1.0R
+    expect(stats.bestSetup, 'RSI Pullback');
+  });
+
+  testWidgets('Chart renders ADX, StochRSI, VPVR, RiskReward boxes, ScreenerScreen & TradeJournalScreen', (WidgetTester tester) async {
+    final candles = _candlesFromCloses(List<double>.generate(45, (i) => 120.0 + (i * 0.7)));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: InteractiveCandleChart(
+            candles: candles,
+            showRsiPane: true,
+            showAdxPane: true,
+            showStochRsiPane: true,
+            showVolumeProfile: true,
+            isDarkTheme: true,
+            riskReward: const RiskRewardSetup(
+              entry: 145,
+              stopLoss: 138,
+              target: 159,
+              quantity: 20,
+              riskAmount: 140,
+            ),
+            drawings: const [
+              ChartDrawing(id: 'd1', tool: ChartDrawingTool.horizontal, startIndex: 5, startPrice: 140),
+              ChartDrawing(id: 'd2', tool: ChartDrawingTool.ruler, startIndex: 10, startPrice: 130, endIndex: 25, endPrice: 142),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(InteractiveCandleChart), findsOneWidget);
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: ScreenerScreen()),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Pro Screener & Breadth'), findsOneWidget);
+    expect(find.text('India Leaders'), findsOneWidget);
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: TradeJournalScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Trade Journal & Stats'), findsOneWidget);
+  });
+
+  test('Editing StockGroup adds/deletes stocks locally and syncs linked Group Alert rules', () async {
+    final svc = TechnicalAlertService.instance;
+    final grp = await svc.upsertGroup(
+      StockGroup(
+        id: 'grp_edit_1',
+        name: 'Swing Initial',
+        symbols: const ['RELIANCE', 'TCS'],
+        createdAt: DateTime(2026, 12, 5, 0, 10),
+        updatedAt: DateTime(2026, 12, 5, 0, 10),
+      ),
+    );
+    await svc.upsertAlert(
+      TechnicalAlertRule(
+        id: 'grp_rule_edit',
+        symbol: 'RELIANCE',
+        groupId: grp.id,
+        groupName: grp.name,
+        groupSymbols: grp.symbols,
+        type: TechnicalAlertType.rsi,
+        condition: AlertCondition.crossingUp,
+        timeframe: AlertTimeframe.m1,
+        targetValue: 50,
+        groupLastValues: const {'RELIANCE': 52.0, 'TCS': 48.0},
+        createdAt: DateTime(2026, 12, 5, 0, 11),
+      ),
+    );
+
+    // Edit group: rename, add INFY, remove TCS
+    final updatedGrp = await svc.upsertGroup(
+      grp.copyWith(
+        name: 'Swing Edited',
+        symbols: const ['RELIANCE', 'INFY'],
+      ),
+    );
+    expect(updatedGrp.name, 'Swing Edited');
+    expect(updatedGrp.symbols, ['RELIANCE', 'INFY']);
+
+    final loadedGroups = await svc.getGroups();
+    expect(loadedGroups.single.symbols, ['RELIANCE', 'INFY']);
+
+    final loadedAlerts = await svc.getAlerts();
+    expect(loadedAlerts.single.groupName, 'Swing Edited');
+    expect(loadedAlerts.single.groupSymbols, ['RELIANCE', 'INFY']);
+    expect(loadedAlerts.single.groupLastValues.containsKey('TCS'), isFalse);
+    expect(loadedAlerts.single.groupLastValues['RELIANCE'], 52.0);
+  });
+
+  testWidgets('Deleting an alert or stock group requires confirmation warning', (WidgetTester tester) async {
+    final svc = TechnicalAlertService.instance;
+    await svc.upsertGroup(
+      StockGroup(
+        id: 'grp_warn_1',
+        name: 'Warn Group',
+        symbols: const ['RELIANCE', 'TCS'],
+        createdAt: DateTime(2026, 12, 5, 0, 10),
+        updatedAt: DateTime(2026, 12, 5, 0, 10),
+      ),
+    );
+    await svc.upsertAlert(
+      TechnicalAlertRule(
+        id: 'alert_warn_1',
+        symbol: 'RELIANCE',
+        type: TechnicalAlertType.rsi,
+        condition: AlertCondition.crossingDown,
+        timeframe: AlertTimeframe.m1,
+        targetValue: 30,
+        createdAt: DateTime(2026, 12, 5, 0, 10),
+      ),
+    );
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: ProgressPlusApp(),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Alerts'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Tap delete on Active Alert -> Warning shows, Cancel preserves alert
+    await tester.tap(find.byIcon(Icons.delete_outline).first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Delete Alert?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect((await svc.getAlerts()).length, 1);
+
+    // Tap delete again -> Confirm Delete Alert removes it
+    await tester.tap(find.byIcon(Icons.delete_outline).first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Delete Alert'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect((await svc.getAlerts()).length, 0);
+
+    // Switch to Groups tab -> Tap delete on Group -> Warning shows, Cancel preserves group
+    await tester.tap(find.text('Groups (1)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.byTooltip('Delete Group').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Delete Stock Group?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect((await svc.getGroups()).length, 1);
+  });
+
+  testWidgets('ManageStockGroupScreen opens full-screen with Proper Case name, dynamic market hints, and separated Groups tab', (WidgetTester tester) async {
+    expect(toProperCaseGroupName('nm'), 'Nm');
+    expect(toProperCaseGroupName('crypto swing 1'), 'Crypto Swing 1');
+
+    final svc = TechnicalAlertService.instance;
+    await svc.upsertGroup(
+      StockGroup(
+        id: 'grp_nse_sep',
+        name: 'Nifty Leaders',
+        exchange: 'NSE',
+        symbols: const ['RELIANCE', 'TCS'],
+        createdAt: DateTime(2026, 12, 5, 0, 10),
+        updatedAt: DateTime(2026, 12, 5, 0, 10),
+      ),
+    );
+    await svc.upsertGroup(
+      StockGroup(
+        id: 'grp_crypto_sep',
+        name: 'Crypto Core',
+        exchange: 'CRYPTO',
+        symbols: const ['BTCUSDT'],
+        createdAt: DateTime(2026, 12, 5, 0, 11),
+        updatedAt: DateTime(2026, 12, 5, 0, 11),
+      ),
+    );
+    await svc.upsertGroup(
+      StockGroup(
+        id: 'grp_us_sep',
+        name: 'Us Giants',
+        exchange: 'US',
+        symbols: const ['AAPL'],
+        createdAt: DateTime(2026, 12, 5, 0, 12),
+        updatedAt: DateTime(2026, 12, 5, 0, 12),
+      ),
+    );
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: ProgressPlusApp(),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Alerts'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Check separated Indian Stocks, Crypto, US Stocks sections in Groups tab
+    await tester.tap(find.text('Groups (3)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('All (3)'), findsOneWidget);
+    expect(find.text('Indian Stocks (1)'), findsOneWidget);
+    expect(find.text('Crypto (1)'), findsOneWidget);
+    expect(find.text('US Stocks (1)'), findsOneWidget);
+    expect(find.text('Indian Stocks (NSE)'), findsOneWidget);
+
+    // Open full-screen ManageStockGroupScreen via AppBar group icon
+    await tester.tap(find.byIcon(Icons.workspaces_outlined));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(ManageStockGroupScreen), findsOneWidget);
+    expect(find.text('Create Stock Group'), findsOneWidget);
+    expect(find.text('Create Stock Group (20–50+)'), findsNothing);
+    expect(find.text('Group Name *'), findsOneWidget);
+    expect(find.text('Search NSE stock'), findsOneWidget);
+    expect(find.text('No NSE stocks added yet. Search NSE stock or quick-add above.'), findsOneWidget);
+
+    // Switch to Crypto -> removes 24x7 and updates empty box dynamically
+    await tester.tap(find.text('Crypto'));
+    await tester.pump();
+    expect(find.text('Search crypto pair'), findsOneWidget);
+    expect(find.text('No Crypto pairs added yet. Search crypto pair or quick-add above.'), findsOneWidget);
+
+    // Switch to US Stocks
+    await tester.tap(find.text('US Stocks'));
+    await tester.pump();
+    expect(find.text('Search US stock'), findsOneWidget);
+    expect(find.text('No US stocks added yet. Search US stock or quick-add above.'), findsOneWidget);
+
+    // Proper Case live formatting
+    await tester.enterText(find.byType(TextField).first, 'nm test');
+    await tester.pump();
+    expect(find.text('Nm Test'), findsOneWidget);
+  });
+
+  test('Continuous Cross & Reset cycle works endlessly for Price 45 and RSI Crossing Up 60', () {
+    final svc = TechnicalAlertService.instance;
+    final candles = _candlesFromCloses(List<double>.generate(30, (i) => 40.0 + i * 0.1));
+
+    // 1. Price Alert >= 45 / Crossing Up 45 (default Cross & Reset frequency)
+    final priceRule = TechnicalAlertRule(
+      id: 'price_cycle_45',
+      symbol: 'INFY',
+      type: TechnicalAlertType.price,
+      condition: AlertCondition.crossingUp,
+      timeframe: AlertTimeframe.m1,
+      targetValue: 45.0,
+      lastEvaluatedValue: 44.0,
+      createdAt: DateTime(2026, 12, 5, 1, 0),
+    );
+    expect(priceRule.frequency, AlertFrequency.crossAndReset);
+
+    // Crosses 44 -> 46 : FIRES #1 and locks
+    final p1 = svc.evaluateRule(
+      priceRule,
+      candles,
+      liveQuote: Quote(symbol: 'INFY.NS', ltp: 46.0, prevClose: 44.0, fetchedAt: DateTime.now()),
+    );
+    expect(p1.triggerLog, isNotNull);
+    expect(p1.updatedRule.enabled, isTrue);
+    expect(p1.updatedRule.isArmedLocked, isTrue);
+
+    // Stays above 45 (47 -> 45.5) : Stays locked, NO duplicate fire
+    final p2 = svc.evaluateRule(
+      p1.updatedRule,
+      candles,
+      liveQuote: Quote(symbol: 'INFY.NS', ltp: 45.5, prevClose: 44.0, fetchedAt: DateTime.now()),
+    );
+    expect(p2.triggerLog, isNull);
+    expect(p2.updatedRule.isArmedLocked, isTrue);
+
+    // Drops below 45 (44.0) : Unlocks automatically!
+    final p3 = svc.evaluateRule(
+      p2.updatedRule,
+      candles,
+      liveQuote: Quote(symbol: 'INFY.NS', ltp: 44.0, prevClose: 44.0, fetchedAt: DateTime.now()),
+    );
+    expect(p3.triggerLog, isNull);
+    expect(p3.updatedRule.isArmedLocked, isFalse);
+    expect(p3.updatedRule.lastEvaluatedValue, 44.0);
+
+    // Crosses back above 45 (44.0 -> 45.8) : FIRES #2 endlessly!
+    final p4 = svc.evaluateRule(
+      p3.updatedRule,
+      candles,
+      liveQuote: Quote(symbol: 'INFY.NS', ltp: 45.8, prevClose: 44.0, fetchedAt: DateTime.now()),
+    );
+    expect(p4.triggerLog, isNotNull);
+    expect(p4.updatedRule.isArmedLocked, isTrue);
+
+    // 2. RSI Crossing Up 60 cycle (unlocks cleanly below 60 even when constructor default rsiResetBelow=45)
+    final rsiBase = [
+      ...List<double>.generate(22, (i) => 100.0 + (i.isEven ? 0.5 : -0.6)),
+      98.0, // pull RSI < 50 cleanly before breakout bar
+    ];
+    final rsiUp1 = [...rsiBase, 108.0]; // single sharp close pushes RSI > 60
+    final snapUp1 = TechnicalIndicators.computeWilderRsi(_candlesFromCloses(rsiUp1), period: 14)!;
+    expect(snapUp1.previous, lessThan(60.0));
+    expect(snapUp1.current, greaterThanOrEqualTo(60.0));
+
+    final rsiRule = TechnicalAlertRule(
+      id: 'rsi_cycle_60',
+      symbol: 'TCS',
+      type: TechnicalAlertType.rsi,
+      condition: AlertCondition.crossingUp,
+      timeframe: AlertTimeframe.m1,
+      targetValue: 60.0,
+      confirmOnCandleClose: false,
+      createdAt: DateTime(2026, 12, 5, 1, 0),
+    );
+
+    final r1 = svc.evaluateRule(rsiRule, _candlesFromCloses(rsiUp1));
+    expect(r1.triggerLog, isNotNull);
+    expect(r1.updatedRule.isArmedLocked, isTrue);
+
+    // Dip so RSI drops back below 60 -> unlocks automatically!
+    final rsiDown = [...rsiUp1, 99.0, 96.0];
+    final snapDown = TechnicalIndicators.computeWilderRsi(_candlesFromCloses(rsiDown), period: 14)!;
+    expect(snapDown.current, lessThan(60.0));
+
+    final r2 = svc.evaluateRule(r1.updatedRule, _candlesFromCloses(rsiDown));
+    expect(r2.triggerLog, isNull);
+    expect(r2.updatedRule.isArmedLocked, isFalse);
+
+    // Cross back above 60 again -> FIRES #2!
+    final rsiUp2 = [...rsiDown, 114.0];
+    final snapUp2 = TechnicalIndicators.computeWilderRsi(_candlesFromCloses(rsiUp2), period: 14)!;
+    expect(snapUp2.current, greaterThanOrEqualTo(60.0));
+
+    final r3 = svc.evaluateRule(r2.updatedRule, _candlesFromCloses(rsiUp2));
+    expect(r3.triggerLog, isNotNull);
+    expect(r3.updatedRule.isArmedLocked, isTrue);
+  });
+
+  testWidgets('Create Alert sheet defaults to empty dynamic search, single-row chips, Cross & Reset, and no Zero Fake Guard', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: ProgressPlusApp(),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Alerts'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('Add Alert'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Stock Group'), findsOneWidget);
+    expect(find.text('Stock Group (20–30+)'), findsNothing);
+    expect(find.text('Search NSE stock'), findsOneWidget);
+    expect(find.text('BTCUSDT'), findsNothing);
+    expect(find.text('AAPL'), findsNothing);
+    expect(find.text('Zero Fake Alert Guard (Candle Close)'), findsNothing);
+
+    await tester.tap(find.text('Crypto'));
+    await tester.pump();
+    expect(find.text('Search BTC / crypto pair'), findsOneWidget);
+
+    await tester.tap(find.text('US Stocks'));
+    await tester.pump();
+    expect(find.text('Search US stock'), findsOneWidget);
+
+    // Scroll down in the Create Alert sheet to verify Cross & Reset default & no Zero Fake Guard
+    final sheetScrollable = find.descendant(
+      of: find.byType(DraggableScrollableSheet),
+      matching: find.byType(Scrollable),
+    ).first;
+    await tester.scrollUntilVisible(
+      find.text('Cross & Reset'),
+      250,
+      scrollable: sheetScrollable,
+    );
+    await tester.pump();
+    expect(find.text('Cross & Reset'), findsOneWidget);
+    expect(find.text('Zero Fake Alert Guard (Candle Close)'), findsNothing);
+  });
+
+  testWidgets('CentralServerClient persists settings and AngelOneSettingsScreen renders Central Server card', (WidgetTester tester) async {
+    await CentralServerClient.instance.saveSettings(
+      enabled: true,
+      url: '192.168.1.50:8000/',
+    );
+    expect(CentralServerClient.instance.isEnabled, isTrue);
+    expect(CentralServerClient.instance.serverUrl, 'http://192.168.1.50:8000');
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: ProgressPlusApp(),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Alerts'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.byIcon(Icons.tune_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Central Market & Alert Server'), findsOneWidget);
+    expect(find.text('Use Central Server Feed & Cloud Sync'), findsOneWidget);
+    expect(find.text('Push Sync'), findsOneWidget);
+
+    // Reset back to disabled after test
+    await CentralServerClient.instance.saveSettings(enabled: false, url: '');
+  });
+}

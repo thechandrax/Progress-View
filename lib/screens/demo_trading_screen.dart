@@ -1,0 +1,2229 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/demo_trading/demo_trading_service.dart';
+import '../core/demo_trading/option_chain_engine.dart';
+import '../core/formatters/inr_formatter.dart';
+import '../data/nse_directory.dart';
+import '../data/price_service.dart';
+import '../models/demo_trade.dart';
+import '../models/quote.dart';
+import '../providers/portfolio_providers.dart';
+import '../widgets/stock_logo_avatar.dart';
+import 'alerts_screen.dart';
+import 'screener_screen.dart';
+import 'stock_chart_screen.dart';
+import 'trade_journal_screen.dart';
+
+class DemoTradingScreen extends ConsumerStatefulWidget {
+  const DemoTradingScreen({super.key});
+
+  @override
+  ConsumerState<DemoTradingScreen> createState() => _DemoTradingScreenState();
+}
+
+class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+  final DemoTradingService _service = DemoTradingService.instance;
+  Timer? _livePriceTimer;
+
+  // Search & Watchlist
+  final TextEditingController _searchCtrl = TextEditingController();
+  List<Map<String, dynamic>> _searchResults = [];
+  bool _isSearching = false;
+
+  // Live index spot estimates & quotes (Real-time NSE & BSE Index levels)
+  double _niftySpot = 26150.0;
+  double _niftyChange = 120.50;
+  double _bankNiftySpot = 64780.0;
+  double _bankNiftyChange = 310.40;
+  double _finNiftySpot = 29040.0;
+  double _finNiftyChange = 145.30;
+  double _midcapSpot = 14660.0;
+  double _midcapChange = 62.10;
+  double _sensexSpot = 85020.0;
+  double _sensexChange = 420.50;
+  double _bankexSpot = 68500.0;
+  double _bankexChange = 245.80;
+
+  double _getSpotForSymbol(String symbol) {
+    final s = symbol.trim().toUpperCase().replaceAll(' ', '');
+    if (s.contains('BANKNIFTY')) return _bankNiftySpot;
+    if (s.contains('FINNIFTY')) return _finNiftySpot;
+    if (s.contains('MIDCAP')) return _midcapSpot;
+    if (s.contains('SENSEX')) return _sensexSpot;
+    if (s.contains('BANKEX')) return _bankexSpot;
+    return _niftySpot;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 3, vsync: this);
+    _service.ensureLoaded().then((_) {
+      if (mounted) setState(() {});
+    });
+    _service.addListener(_onServiceUpdate);
+
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      _startLivePricePolling();
+    }
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    _searchCtrl.dispose();
+    _livePriceTimer?.cancel();
+    _service.removeListener(_onServiceUpdate);
+    super.dispose();
+  }
+
+  void _onServiceUpdate() {
+    if (mounted) setState(() {});
+  }
+
+  void _startLivePricePolling() {
+    _pollQuotes();
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+    // Tick-by-tick real-time polling every 1.5 seconds for live market movements
+    _livePriceTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
+      _pollQuotes();
+    });
+  }
+
+  Future<void> _pollQuotes() async {
+    if (!mounted) return;
+    try {
+      final priceService = ref.read(priceServiceProvider);
+
+      // 1. Fetch live quotes for open stock positions
+      final openSymbols = _service.openPositions
+          .where((p) => p.assetClass == DemoAssetClass.stock)
+          .map((p) => '${p.symbol}.NS')
+          .toSet()
+          .toList();
+
+      // Top F&O Stocks and Major Indices for real-time polling
+      final popularSymbols = ['RELIANCE.NS', 'HDFCBANK.NS', 'TCS.NS', 'INFY.NS', 'ICICIBANK.NS', 'ADANIGREEN.NS', 'ADANIENSOL.NS'];
+      final indexSymbols = ['^NSEI', '^NSEBANK', '^BSESN', 'NIFTY_FIN_SERVICE.NS', 'NIFTY_MID_SELECT.NS'];
+      final toFetch = {...openSymbols, ...popularSymbols, ...indexSymbols}.toList();
+
+      final quotes = await priceService.fetchQuotes(toFetch);
+      final priceMap = <String, double>{};
+
+      for (final entry in quotes.entries) {
+        priceMap[entry.key] = entry.value.ltp;
+        final clean = entry.key.replaceAll('.NS', '').replaceAll('.BO', '');
+        priceMap[clean] = entry.value.ltp;
+      }
+
+      // Update real index spots directly from live market quotes
+      final niftyQ = quotes['^NSEI'] ?? quotes['NIFTY'] ?? quotes['NIFTY 50'];
+      if (niftyQ != null && niftyQ.ltp > 0) {
+        _niftySpot = niftyQ.ltp;
+        _niftyChange = niftyQ.change;
+      }
+      final bankQ = quotes['^NSEBANK'] ?? quotes['BANKNIFTY'] ?? quotes['BANK NIFTY'];
+      if (bankQ != null && bankQ.ltp > 0) {
+        _bankNiftySpot = bankQ.ltp;
+        _bankNiftyChange = bankQ.change;
+      }
+      final sensexQ = quotes['^BSESN'] ?? quotes['SENSEX'] ?? quotes['BSE SENSEX'];
+      if (sensexQ != null && sensexQ.ltp > 0) {
+        _sensexSpot = sensexQ.ltp;
+        _sensexChange = sensexQ.change;
+      }
+      final finQ = quotes['NIFTY_FIN_SERVICE.NS'] ?? quotes['FINNIFTY'] ?? quotes['NIFTY FINANCIAL'];
+      if (finQ != null && finQ.ltp > 0) {
+        _finNiftySpot = finQ.ltp;
+        _finNiftyChange = finQ.change;
+      }
+      final midQ = quotes['NIFTY_MID_SELECT.NS'] ?? quotes['MIDCAPNIFTY'] ?? quotes['MIDCAP'];
+      if (midQ != null && midQ.ltp > 0) {
+        _midcapSpot = midQ.ltp;
+        _midcapChange = midQ.change;
+      }
+
+      // 2. Update option prices based on spot
+      for (final p in _service.openPositions) {
+        if (p.assetClass == DemoAssetClass.indexOption && p.strikePrice != null) {
+          final spot = _getSpotForSymbol(p.symbol);
+          final updatedLtp = OptionChainEngine.calculateOptionPremium(
+            spotPrice: spot,
+            strikePrice: p.strikePrice!,
+            isCall: p.optionType == DemoOptionType.ce,
+            symbol: p.symbol,
+          );
+          priceMap[p.displayName] = updatedLtp;
+        }
+      }
+
+      _service.updatePrices(priceMap);
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  void _onSearchChanged(String query) {
+    final q = query.trim().toUpperCase();
+    if (q.isEmpty) {
+      setState(() {
+        _isSearching = false;
+        _searchResults = [];
+      });
+      return;
+    }
+
+    final results = <Map<String, dynamic>>[];
+
+    // 1. Index and Strike Price Search
+    final double? parsedNumber = double.tryParse(q.replaceAll(RegExp(r'[^0-9.]'), ''));
+    final bool hasCe = q.contains('CE') || q.contains('CALL');
+    final bool hasPe = q.contains('PE') || q.contains('PUT');
+
+    final indices = [
+      {'sym': 'NIFTY', 'name': 'NIFTY 50', 'spot': _niftySpot, 'interval': 50.0, 'lot': 25, 'exp': OptionChainEngine.getExpiriesForSymbol('NIFTY').first},
+      {'sym': 'BANKNIFTY', 'name': 'BANK NIFTY', 'spot': _bankNiftySpot, 'interval': 100.0, 'lot': 15, 'exp': OptionChainEngine.getExpiriesForSymbol('BANKNIFTY').first},
+      {'sym': 'FINNIFTY', 'name': 'NIFTY FINANCIAL', 'spot': _finNiftySpot, 'interval': 50.0, 'lot': 25, 'exp': OptionChainEngine.getExpiriesForSymbol('FINNIFTY').first},
+      {'sym': 'MIDCAPNIFTY', 'name': 'NIFTY MIDCAP', 'spot': _midcapSpot, 'interval': 25.0, 'lot': 50, 'exp': OptionChainEngine.getExpiriesForSymbol('MIDCAPNIFTY').first},
+      {'sym': 'SENSEX', 'name': 'BSE SENSEX', 'spot': _sensexSpot, 'interval': 100.0, 'lot': 10, 'exp': OptionChainEngine.getExpiriesForSymbol('SENSEX').first},
+      {'sym': 'BANKEX', 'name': 'BSE BANKEX', 'spot': _bankexSpot, 'interval': 100.0, 'lot': 15, 'exp': OptionChainEngine.getExpiriesForSymbol('BANKEX').first},
+    ];
+
+    // If query matches any index name or keywords
+    for (final idx in indices) {
+      final sym = idx['sym'] as String;
+      final name = idx['name'] as String;
+      if (q.contains(sym) ||
+          name.toUpperCase().contains(q) ||
+          (q.contains('MIDCAP') && sym.contains('MIDCAP')) ||
+          (q.contains('BANK') && sym.contains('BANK')) ||
+          (q.contains('SENSEX') && sym.contains('SENSEX'))) {
+        results.add({
+          'type': 'index',
+          'symbol': sym,
+          'displayName': '$name (Option Chain)',
+          'spot': idx['spot'],
+          'lotSize': idx['lot'],
+          'subtitle': 'Index Derivatives • Spot: ₹${(idx['spot'] as double).toStringAsFixed(2)} • Lot: ${idx['lot']}',
+        });
+      }
+    }
+
+    // If user searched a number / strike price (e.g. 24100, 52000, 79500, 12800)
+    if (parsedNumber != null && parsedNumber > 100) {
+      for (final idx in indices) {
+        final spot = idx['spot'] as double;
+        final interval = idx['interval'] as double;
+        final sym = idx['sym'] as String;
+        final lot = idx['lot'] as int;
+        final exp = idx['exp'] as String;
+
+        // If the number is within plausible derivative range of this index (+/- 25%)
+        if (parsedNumber >= spot * 0.75 && parsedNumber <= spot * 1.25) {
+          final roundedStrike = (parsedNumber / interval).round() * interval;
+
+          if (!hasPe) {
+            final ceLtp = OptionChainEngine.calculateOptionPremium(
+              spotPrice: spot,
+              strikePrice: roundedStrike,
+              isCall: true,
+              symbol: sym,
+            );
+            results.add({
+              'type': 'option',
+              'symbol': sym,
+              'displayName': '$sym ${roundedStrike.toInt()} CE',
+              'strike': roundedStrike,
+              'optionType': DemoOptionType.ce,
+              'ltp': ceLtp,
+              'lotSize': lot,
+              'expiry': exp,
+              'subtitle': '${idx['name']} Call Option • LTP: ₹${ceLtp.toStringAsFixed(2)} • Lot: $lot',
+            });
+          }
+
+          if (!hasCe) {
+            final peLtp = OptionChainEngine.calculateOptionPremium(
+              spotPrice: spot,
+              strikePrice: roundedStrike,
+              isCall: false,
+              symbol: sym,
+            );
+            results.add({
+              'type': 'option',
+              'symbol': sym,
+              'displayName': '$sym ${roundedStrike.toInt()} PE',
+              'strike': roundedStrike,
+              'optionType': DemoOptionType.pe,
+              'ltp': peLtp,
+              'lotSize': lot,
+              'expiry': exp,
+              'subtitle': '${idx['name']} Put Option • LTP: ₹${peLtp.toStringAsFixed(2)} • Lot: $lot',
+            });
+          }
+        }
+      }
+    }
+
+    // 2. Search NSE Stocks
+    final stockMatches = kAllNseStocks
+        .where((s) => s.symbol.contains(q) || s.name.toUpperCase().contains(q))
+        .take(10)
+        .map((s) => {
+              'type': 'stock',
+              'symbol': s.symbol,
+              'displayName': s.symbol,
+              'name': s.name,
+              'lotSize': 1,
+              'subtitle': s.name,
+            });
+    results.addAll(stockMatches);
+
+    setState(() {
+      _isSearching = true;
+      _searchResults = results;
+    });
+  }
+
+  void _showResetConfirmation() {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              color: const Color(0xFFDC2626),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  const Icon(Icons.restart_alt_rounded, color: Colors.white, size: 22),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'Reset Demo Account?',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16.5,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const Spacer(),
+                  InkWell(
+                    onTap: () => Navigator.pop(ctx),
+                    child: const Icon(Icons.close, color: Colors.white, size: 20),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'This will reset your Virtual Capital back to ₹10,00,000.00 and clear all open positions and trade history.',
+                    style: TextStyle(fontSize: 14, color: Color(0xFF334155), height: 1.4),
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFDC2626),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        onPressed: () async {
+                          await _service.resetDemoAccount();
+                          if (mounted) {
+                            Navigator.pop(ctx);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Demo capital reset to ₹10,00,000.00!'),
+                                backgroundColor: Color(0xFF10B981),
+                              ),
+                            );
+                          }
+                        },
+                        label: const Text('Reset Account'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showSquareOffAllConfirmation() {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              color: const Color(0xFF0D9488),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  const Icon(Icons.close_fullscreen_rounded, color: Colors.white, size: 20),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'Square Off All Positions?',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16.5,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const Spacer(),
+                  InkWell(
+                    onTap: () => Navigator.pop(ctx),
+                    child: const Icon(Icons.close, color: Colors.white, size: 20),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Close all ${_service.openPositions.length} active positions at current market prices and realize P&L into available capital?',
+                    style: const TextStyle(fontSize: 14, color: Color(0xFF334155), height: 1.4),
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF0D9488),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        onPressed: () async {
+                          final count = await _service.squareOffAllPositions();
+                          if (mounted) {
+                            Navigator.pop(ctx);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Closed $count positions successfully!'),
+                                backgroundColor: const Color(0xFF10B981),
+                              ),
+                            );
+                          }
+                        },
+                        child: const Text('Square Off All'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Open Option Chain Modal
+  void _openOptionChainModal(String indexSymbol) {
+    final spot = _getSpotForSymbol(indexSymbol);
+    final chain = OptionChainEngine.generateOptionChain(
+      symbol: indexSymbol,
+      currentSpot: spot,
+      strikesCount: 15,
+    );
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setModalState) {
+          return Container(
+            height: MediaQuery.of(context).size.height * 0.82,
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+            ),
+            child: Column(
+              children: [
+                // Modal Header
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF0F172A),
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.alt_route_rounded, color: Color(0xFF5EEAD4), size: 22),
+                      const SizedBox(width: 8),
+                      Text(
+                        '$indexSymbol Option Chain',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16.5,
+                        ),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E293B),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: const Color(0xFF334155)),
+                        ),
+                        child: Text(
+                          'Spot: ${formatInr(spot)}',
+                          style: const TextStyle(
+                            color: Color(0xFF38BDF8),
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      InkWell(
+                        onTap: () => Navigator.pop(ctx),
+                        child: const Icon(Icons.close, color: Colors.white, size: 20),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Table Column Labels
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  color: const Color(0xFFF1F5F9),
+                  child: const Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'CALL (CE)',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                            color: Color(0xFF0D9488),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 80,
+                        child: Text(
+                          'STRIKE',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                            color: Color(0xFF475569),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          'PUT (PE)',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                            color: Color(0xFFDC2626),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Strikes List
+                Expanded(
+                  child: ListView.separated(
+                    itemCount: chain.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1, thickness: 0.5),
+                    itemBuilder: (context, idx) {
+                      final strike = chain[idx];
+                      final isAtm = strike.isAtm;
+
+                      return Container(
+                        color: isAtm ? const Color(0xFFFEF3C7) : Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            // Call Side
+                            Expanded(
+                              child: InkWell(
+                                onTap: () {
+                                  final lot = (indexSymbol == 'BANKNIFTY' || indexSymbol == 'BANKEX')
+                                      ? 15
+                                      : (indexSymbol == 'SENSEX'
+                                          ? 10
+                                          : (indexSymbol.contains('MIDCAP') ? 50 : 25));
+                                  final exp = OptionChainEngine.getExpiriesForSymbol(indexSymbol).first;
+                                  Navigator.pop(ctx);
+                                  _openTradeOrderSheet(
+                                    symbol: indexSymbol,
+                                    displayName: '$indexSymbol ${strike.strikePrice.toInt()} CE',
+                                    assetClass: DemoAssetClass.indexOption,
+                                    optionType: DemoOptionType.ce,
+                                    strikePrice: strike.strikePrice,
+                                    expiry: exp,
+                                    ltp: strike.ceLtp,
+                                    lotSize: lot,
+                                  );
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                  margin: const EdgeInsets.symmetric(horizontal: 4),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF0D9488).withOpacity(0.06),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '₹${strike.ceLtp.toStringAsFixed(2)}',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13.5,
+                                          color: Color(0xFF0D9488),
+                                        ),
+                                      ),
+                                      Text(
+                                        'OI: ${(strike.ceOi / 1000).toStringAsFixed(1)}k',
+                                        style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+
+                            // Strike Price in Center
+                            Container(
+                              width: 82,
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              decoration: BoxDecoration(
+                                color: isAtm ? const Color(0xFFF59E0B) : const Color(0xFFE2E8F0),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    strike.strikePrice.toInt().toString(),
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                      color: isAtm ? Colors.white : const Color(0xFF1E293B),
+                                    ),
+                                  ),
+                                  if (isAtm)
+                                    const Text(
+                                      'ATM',
+                                      style: TextStyle(
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+
+                            // Put Side
+                            Expanded(
+                              child: InkWell(
+                                onTap: () {
+                                  final lot = (indexSymbol == 'BANKNIFTY' || indexSymbol == 'BANKEX')
+                                      ? 15
+                                      : (indexSymbol == 'SENSEX'
+                                          ? 10
+                                          : (indexSymbol.contains('MIDCAP') ? 50 : 25));
+                                  final exp = OptionChainEngine.getExpiriesForSymbol(indexSymbol).first;
+                                  Navigator.pop(ctx);
+                                  _openTradeOrderSheet(
+                                    symbol: indexSymbol,
+                                    displayName: '$indexSymbol ${strike.strikePrice.toInt()} PE',
+                                    assetClass: DemoAssetClass.indexOption,
+                                    optionType: DemoOptionType.pe,
+                                    strikePrice: strike.strikePrice,
+                                    expiry: exp,
+                                    ltp: strike.peLtp,
+                                    lotSize: lot,
+                                  );
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                  margin: const EdgeInsets.symmetric(horizontal: 4),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEF4444).withOpacity(0.06),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        '₹${strike.peLtp.toStringAsFixed(2)}',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13.5,
+                                          color: Color(0xFFDC2626),
+                                        ),
+                                      ),
+                                      Text(
+                                        'OI: ${(strike.peOi / 1000).toStringAsFixed(1)}k',
+                                        style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Open Execution Sheet for Buy / Sell
+  void _openTradeOrderSheet({
+    required String symbol,
+    required String displayName,
+    required DemoAssetClass assetClass,
+    DemoOptionType? optionType,
+    double? strikePrice,
+    String? expiry,
+    required double ltp,
+    required int lotSize,
+  }) {
+    DemoTradeType selectedTradeType = DemoTradeType.buy;
+    DemoProductType selectedProductType = DemoProductType.mis;
+    int lots = 1;
+    int qty = lots * lotSize;
+    double limitPrice = ltp;
+    bool isMarketOrder = true;
+    final limitCtrl = TextEditingController(text: ltp.toStringAsFixed(2));
+    final slCtrl = TextEditingController();
+    final targetCtrl = TextEditingController();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          final effectivePrice = isMarketOrder ? ltp : (double.tryParse(limitCtrl.text) ?? ltp);
+          final marginRequired = _service.calculateRequiredMargin(
+            assetClass: assetClass,
+            tradeType: selectedTradeType,
+            productType: selectedProductType,
+            qty: qty,
+            price: effectivePrice,
+          );
+          final hasSufficientMargin = _service.availableCash >= marginRequired;
+
+          return Container(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(context).viewInsets.bottom,
+            ),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Top Title Bar
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    color: selectedTradeType == DemoTradeType.buy
+                        ? const Color(0xFF0D9488)
+                        : const Color(0xFFDC2626),
+                    child: Row(
+                      children: [
+                        Icon(
+                          selectedTradeType == DemoTradeType.buy
+                              ? Icons.add_shopping_cart_rounded
+                              : Icons.sell_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                displayName,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 16,
+                                ),
+                              ),
+                              Text(
+                                'LTP: ₹${ltp.toStringAsFixed(2)} • Lot Size: $lotSize',
+                                style: TextStyle(
+                                  color: Colors.white.withOpacity(0.9),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () => Navigator.pop(ctx),
+                          child: const Icon(Icons.close, color: Colors.white, size: 20),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // BUY vs SELL Selector
+                        Row(
+                          children: [
+                            Expanded(
+                              child: InkWell(
+                                onTap: () => setSheetState(() => selectedTradeType = DemoTradeType.buy),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: selectedTradeType == DemoTradeType.buy
+                                        ? const Color(0xFF0D9488)
+                                        : const Color(0xFFF1F5F9),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    'BUY / LONG',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: selectedTradeType == DemoTradeType.buy
+                                          ? Colors.white
+                                          : const Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: InkWell(
+                                onTap: () => setSheetState(() => selectedTradeType = DemoTradeType.sell),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: selectedTradeType == DemoTradeType.sell
+                                        ? const Color(0xFFDC2626)
+                                        : const Color(0xFFF1F5F9),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    'SELL / SHORT',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: selectedTradeType == DemoTradeType.sell
+                                          ? Colors.white
+                                          : const Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+
+                        // Product Type: MIS vs CNC
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Text('Intraday (MIS 5x)'),
+                                selected: selectedProductType == DemoProductType.mis,
+                                onSelected: (sel) {
+                                  if (sel) setSheetState(() => selectedProductType = DemoProductType.mis);
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: ChoiceChip(
+                                label: Text(assetClass == DemoAssetClass.stock ? 'Delivery (CNC 1x)' : 'Normal (NRML)'),
+                                selected: selectedProductType == DemoProductType.cnc,
+                                onSelected: (sel) {
+                                  if (sel) setSheetState(() => selectedProductType = DemoProductType.cnc);
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+
+                        // Quantity / Lots Selector
+                        if (assetClass != DemoAssetClass.stock) ...[
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Lots: $lots ($qty units)',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                              ),
+                              Row(
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(Icons.remove_circle_outline, color: Color(0xFF0D9488)),
+                                    onPressed: lots > 1
+                                        ? () => setSheetState(() {
+                                              lots--;
+                                              qty = lots * lotSize;
+                                            })
+                                        : null,
+                                  ),
+                                  Text(
+                                    '$lots',
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.add_circle_outline, color: Color(0xFF0D9488)),
+                                    onPressed: () => setSheetState(() {
+                                      lots++;
+                                      qty = lots * lotSize;
+                                    }),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          Wrap(
+                            spacing: 8,
+                            children: [1, 2, 4, 10].map((l) {
+                              return ActionChip(
+                                label: Text('$l Lot${l > 1 ? 's' : ''}'),
+                                onPressed: () => setSheetState(() {
+                                  lots = l;
+                                  qty = lots * lotSize;
+                                }),
+                              );
+                            }).toList(),
+                          ),
+                        ] else ...[
+                          // Stock Share Quantity Selector
+                          TextField(
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'No. of Shares',
+                              hintText: 'Enter quantity',
+                              border: OutlineInputBorder(),
+                              prefixIcon: Icon(Icons.layers_outlined, color: Color(0xFF0D9488)),
+                            ),
+                            controller: TextEditingController(text: '$qty'),
+                            onChanged: (val) {
+                              final parsed = int.tryParse(val) ?? 1;
+                              if (parsed > 0) {
+                                setSheetState(() {
+                                  qty = parsed;
+                                  lots = 1;
+                                });
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            children: [10, 50, 100, 500].map((q) {
+                              return ActionChip(
+                                label: Text('$q Shares'),
+                                onPressed: () => setSheetState(() => qty = q),
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                        const SizedBox(height: 14),
+
+                        // Order Type: Market vs Limit
+                        Row(
+                          children: [
+                            Expanded(
+                              child: RadioListTile<bool>(
+                                contentPadding: EdgeInsets.zero,
+                                dense: true,
+                                title: const Text('Market', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                                value: true,
+                                groupValue: isMarketOrder,
+                                onChanged: (val) => setSheetState(() => isMarketOrder = val!),
+                              ),
+                            ),
+                            Expanded(
+                              child: RadioListTile<bool>(
+                                contentPadding: EdgeInsets.zero,
+                                dense: true,
+                                title: const Text('Limit', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                                value: false,
+                                groupValue: isMarketOrder,
+                                onChanged: (val) => setSheetState(() => isMarketOrder = val!),
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        if (!isMarketOrder) ...[
+                          TextField(
+                            controller: limitCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: const InputDecoration(
+                              labelText: 'Limit Price (₹)',
+                              border: OutlineInputBorder(),
+                              prefixText: '₹ ',
+                            ),
+                            onChanged: (_) => setSheetState(() {}),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+
+                        // Margin Breakdown Box
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: hasSufficientMargin ? const Color(0xFFE2E8F0) : const Color(0xFFEF4444),
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text('Margin Required:', style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B))),
+                                  Text(
+                                    formatInr(marginRequired),
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text('Available Capital:', style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B))),
+                                  Text(
+                                    formatInr(_service.availableCash),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                      color: hasSufficientMargin ? const Color(0xFF0D9488) : const Color(0xFFEF4444),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (!hasSufficientMargin) ...[
+                                const SizedBox(height: 6),
+                                const Text(
+                                  '⚠️ Insufficient Virtual Funds for this quantity.',
+                                  style: TextStyle(color: Color(0xFFDC2626), fontSize: 11, fontWeight: FontWeight.bold),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+
+                        // Action Button
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: selectedTradeType == DemoTradeType.buy
+                                ? const Color(0xFF0D9488)
+                                : const Color(0xFFDC2626),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                          onPressed: hasSufficientMargin
+                              ? () async {
+                                  try {
+                                    await _service.executeOrder(
+                                      symbol: symbol,
+                                      displayName: displayName,
+                                      assetClass: assetClass,
+                                      tradeType: selectedTradeType,
+                                      productType: selectedProductType,
+                                      optionType: optionType,
+                                      strikePrice: strikePrice,
+                                      expiry: expiry ?? 'Weekly',
+                                      qty: qty,
+                                      lots: lots,
+                                      lotSize: lotSize,
+                                      entryPrice: effectivePrice,
+                                    );
+                                    if (mounted) {
+                                      Navigator.pop(ctx);
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text('Executed: $displayName ($qty units @ ₹${effectivePrice.toStringAsFixed(2)})'),
+                                          backgroundColor: const Color(0xFF10B981),
+                                          behavior: SnackBarBehavior.floating,
+                                        ),
+                                      );
+                                      // Jump to Positions tab
+                                      _tabController.animateTo(1);
+                                    }
+                                  } catch (e) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('$e'), backgroundColor: Colors.red),
+                                    );
+                                  }
+                                }
+                              : null,
+                          child: Text(
+                            '${selectedTradeType == DemoTradeType.buy ? 'BUY' : 'SELL'} $displayName',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = _service.getSummary();
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8FAFC),
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0F172A),
+        elevation: 0.5,
+        title: const Row(
+          children: [
+            Icon(Icons.candlestick_chart_rounded, color: Color(0xFF0D9488), size: 22),
+            SizedBox(width: 8),
+            Text(
+              'Demo Trading (₹10L)',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 18,
+                letterSpacing: -0.3,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.radar_rounded, size: 20, color: Color(0xFF4F46E5)),
+            tooltip: 'Pro Multi-TF Screener',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ScreenerScreen()),
+              );
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.menu_book_rounded, size: 20, color: Color(0xFF0284C7)),
+            tooltip: 'Trade Journal & Stats',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const TradeJournalScreen()),
+              );
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.add_alert_outlined, size: 20, color: Color(0xFF0D9488)),
+            tooltip: 'Create Price / RSI Alert',
+            onPressed: () => showCreateTechnicalAlertSheet(context, ref),
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded, size: 20),
+            tooltip: 'Refresh Prices',
+            onPressed: _pollQuotes,
+          ),
+          IconButton(
+            icon: const Icon(Icons.restart_alt_rounded, size: 20, color: Color(0xFFEF4444)),
+            tooltip: 'Reset Demo Account',
+            onPressed: _showResetConfirmation,
+          ),
+        ],
+        bottom: TabBar(
+          controller: _tabController,
+          indicatorColor: const Color(0xFF0D9488),
+          indicatorWeight: 3,
+          labelColor: const Color(0xFF0D9488),
+          unselectedLabelColor: const Color(0xFF64748B),
+          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+          tabs: [
+            const Tab(text: 'Trade F&O'),
+            Tab(text: 'Positions (${_service.openPositions.length})'),
+            const Tab(text: 'Analytics'),
+          ],
+        ),
+      ),
+      body: Column(
+        children: [
+          // Hero Summary Card
+          _buildHeroCapitalCard(summary),
+
+          // Main Tab Content
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                _buildWatchlistAndTradeTab(),
+                _buildOpenPositionsTab(summary),
+                _buildAnalyticsTab(summary),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeroCapitalCard(DemoTradingSummary summary) {
+    final isProfit = summary.totalUnrealizedPnl >= 0;
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+        boxShadow: const [
+          BoxShadow(color: Color(0x06000000), blurRadius: 6, offset: Offset(0, 2)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Virtual Portfolio Value', style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+                  const SizedBox(height: 2),
+                  Text(
+                    formatInr(summary.portfolioValue),
+                    style: const TextStyle(fontSize: 18.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                  ),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  const Text("Today's P&L (MTM)", style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${isProfit ? '+' : ''}${formatInr(summary.totalUnrealizedPnl)}',
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.bold,
+                      color: isProfit ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const Divider(height: 16, thickness: 0.8, color: Color(0xFFF1F5F9)),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Available', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+                  const SizedBox(height: 2),
+                  Text(
+                    formatInr(summary.availableCash),
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+                  ),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  const Text('Used Margin', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+                  const SizedBox(height: 2),
+                  Text(
+                    formatInr(summary.usedMargin),
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+                  ),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  const Text('Realized P&L', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${summary.totalRealizedPnl >= 0 ? '+' : ''}${formatInr(summary.totalRealizedPnl)}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                      color: summary.totalRealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWatchlistAndTradeTab() {
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        // Quick Search Bar
+        TextField(
+          controller: _searchCtrl,
+          onChanged: _onSearchChanged,
+          style: const TextStyle(fontSize: 13),
+          decoration: InputDecoration(
+            hintText: 'Search Strike Price...',
+            hintStyle: const TextStyle(fontSize: 12.5),
+            prefixIcon: const Icon(Icons.search, color: Color(0xFF0D9488), size: 20),
+            suffixIcon: _searchCtrl.text.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear, size: 18),
+                    onPressed: () {
+                      _searchCtrl.clear();
+                      _onSearchChanged('');
+                    },
+                  )
+                : null,
+            filled: true,
+            fillColor: Colors.white,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+            ),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        if (_isSearching) ...[
+          // Search Results
+          if (_searchResults.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(child: Text('No matching stocks, strikes, or indices found.')),
+            )
+          else
+            ..._searchResults.map((item) {
+              final itemType = (item['type'] as String?) ?? 'stock';
+              final sym = item['symbol'] as String;
+              final displayName = item['displayName'] as String;
+              final subtitle = (item['subtitle'] as String?) ?? (item['name'] as String?) ?? '';
+
+              if (itemType == 'index') {
+                return Card(
+                  elevation: 0,
+                  color: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                  child: ListTile(
+                    leading: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0D9488).withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.analytics_rounded, color: Color(0xFF0D9488), size: 20),
+                    ),
+                    title: Text(displayName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                    subtitle: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                    trailing: const Icon(Icons.chevron_right, color: Color(0xFF64748B)),
+                    onTap: () {
+                      _openOptionChainModal(sym);
+                    },
+                  ),
+                );
+              } else if (itemType == 'option') {
+                final isCe = item['optionType'] == DemoOptionType.ce;
+                final ltp = (item['ltp'] as num).toDouble();
+                final lotSize = item['lotSize'] as int;
+
+                return Card(
+                  elevation: 0,
+                  color: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                  child: ListTile(
+                    leading: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: isCe ? const Color(0xFF10B981).withOpacity(0.15) : const Color(0xFFEF4444).withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        isCe ? 'CALL' : 'PUT',
+                        style: TextStyle(
+                          color: isCe ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                          fontWeight: FontWeight.bold,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                    title: Text(displayName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                    subtitle: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                    trailing: FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        minimumSize: Size.zero,
+                      ),
+                      onPressed: () {
+                        _openTradeOrderSheet(
+                          symbol: sym,
+                          displayName: displayName,
+                          assetClass: DemoAssetClass.indexOption,
+                          optionType: item['optionType'] as DemoOptionType,
+                          strikePrice: item['strike'] as double,
+                          expiry: item['expiry'] as String?,
+                          ltp: ltp,
+                          lotSize: lotSize,
+                        );
+                      },
+                      child: const Text('Trade', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    ),
+                    onTap: () {
+                      _openTradeOrderSheet(
+                        symbol: sym,
+                        displayName: displayName,
+                        assetClass: DemoAssetClass.indexOption,
+                        optionType: item['optionType'] as DemoOptionType,
+                        strikePrice: item['strike'] as double,
+                        expiry: item['expiry'] as String?,
+                        ltp: ltp,
+                        lotSize: lotSize,
+                      );
+                    },
+                  ),
+                );
+              } else {
+                return Card(
+                  elevation: 0,
+                  color: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                  child: ListTile(
+                    leading: StockLogoAvatar(symbol: sym, size: 34),
+                    title: Text(sym, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                    subtitle: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.candlestick_chart_rounded, color: Color(0xFF4F46E5), size: 20),
+                          tooltip: 'Open $sym Chart',
+                          onPressed: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => StockChartScreen(symbol: sym)),
+                            );
+                          },
+                        ),
+                        const Icon(Icons.add_shopping_cart, color: Color(0xFF0D9488), size: 20),
+                      ],
+                    ),
+                    onTap: () {
+                      _openTradeOrderSheet(
+                        symbol: sym,
+                        displayName: sym,
+                        assetClass: DemoAssetClass.stock,
+                        ltp: 1500.0,
+                        lotSize: 1,
+                      );
+                    },
+                  ),
+                );
+              }
+            }),
+        ] else ...[
+          // Section 1: Major Derivatives Indices
+          const Text('Major Indices Options (F&O)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A))),
+          const SizedBox(height: 8),
+
+          // NIFTY 50 Card
+          _buildIndexCard(
+            symbol: 'NIFTY',
+            name: 'NIFTY 50',
+            spot: _niftySpot,
+            change: _niftyChange,
+            lotSize: 25,
+            defaultStrike: (_niftySpot / 50).round() * 50.0,
+          ),
+          const SizedBox(height: 10),
+
+          // BANK NIFTY Card
+          _buildIndexCard(
+            symbol: 'BANKNIFTY',
+            name: 'BANK NIFTY',
+            spot: _bankNiftySpot,
+            change: _bankNiftyChange,
+            lotSize: 15,
+            defaultStrike: (_bankNiftySpot / 100).round() * 100.0,
+          ),
+          const SizedBox(height: 10),
+
+          // NIFTY FINANCIAL Card
+          _buildIndexCard(
+            symbol: 'FINNIFTY',
+            name: 'NIFTY FINANCIAL',
+            spot: _finNiftySpot,
+            change: _finNiftyChange,
+            lotSize: 25,
+            defaultStrike: (_finNiftySpot / 50).round() * 50.0,
+          ),
+          const SizedBox(height: 10),
+
+          // NIFTY MIDCAP Card
+          _buildIndexCard(
+            symbol: 'MIDCAPNIFTY',
+            name: 'NIFTY MIDCAP',
+            spot: _midcapSpot,
+            change: _midcapChange,
+            lotSize: 50,
+            defaultStrike: (_midcapSpot / 25).round() * 25.0,
+          ),
+          const SizedBox(height: 10),
+
+          // BSE SENSEX Card
+          _buildIndexCard(
+            symbol: 'SENSEX',
+            name: 'BSE SENSEX',
+            spot: _sensexSpot,
+            change: _sensexChange,
+            lotSize: 10,
+            defaultStrike: (_sensexSpot / 100).round() * 100.0,
+          ),
+          const SizedBox(height: 10),
+
+          // BSE BANKEX Card
+          _buildIndexCard(
+            symbol: 'BANKEX',
+            name: 'BSE BANKEX',
+            spot: _bankexSpot,
+            change: _bankexChange,
+            lotSize: 15,
+            defaultStrike: (_bankexSpot / 100).round() * 100.0,
+          ),
+          const SizedBox(height: 18),
+
+          // Section 2: Top F&O Equities / Stocks
+          const Text('Popular F&O Stocks', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A))),
+          const SizedBox(height: 8),
+
+          _buildQuickStockTile('RELIANCE', 'Reliance Industries', 1285.50, 250),
+          _buildQuickStockTile('HDFCBANK', 'HDFC Bank Ltd', 1740.20, 550),
+          _buildQuickStockTile('TCS', 'Tata Consultancy Services', 4120.00, 175),
+          _buildQuickStockTile('INFY', 'Infosys Ltd', 1880.40, 400),
+          _buildQuickStockTile('ICICIBANK', 'ICICI Bank Ltd', 1260.80, 700),
+          _buildQuickStockTile('ADANIGREEN', 'Adani Green Energy', 1327.60, 500),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildIndexCard({
+    required String symbol,
+    required String name,
+    required double spot,
+    required double change,
+    required int lotSize,
+    required double defaultStrike,
+  }) {
+    final isGreen = change >= 0;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: const [
+          BoxShadow(color: Color(0x04000000), blurRadius: 4, offset: Offset(0, 2)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0D9488).withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(Icons.analytics_rounded, color: Color(0xFF0D9488), size: 17),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                  const SizedBox(width: 6),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => StockChartScreen(symbol: symbol, fallbackLtp: spot),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE0E7FF),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.candlestick_chart_rounded, size: 13, color: Color(0xFF4338CA)),
+                          SizedBox(width: 3),
+                          Text('Chart', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF4338CA))),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(formatInr(spot), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                  Text(
+                    '${isGreen ? '+' : ''}${change.toStringAsFixed(2)} (${isGreen ? '+' : ''}${((change / spot) * 100).toStringAsFixed(2)}%)',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.bold,
+                      color: isGreen ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF0D9488),
+                    side: const BorderSide(color: Color(0xFF0D9488)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                  ),
+                  icon: const Icon(Icons.table_chart_outlined, size: 15),
+                  onPressed: () => _openOptionChainModal(symbol),
+                  label: const Text('Option Chain', style: TextStyle(fontSize: 11)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF0D9488),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                  ),
+                  onPressed: () {
+                    final cePrice = OptionChainEngine.calculateOptionPremium(
+                      spotPrice: spot,
+                      strikePrice: defaultStrike,
+                      isCall: true,
+                      symbol: symbol,
+                    );
+                    _openTradeOrderSheet(
+                      symbol: symbol,
+                      displayName: '$symbol ${defaultStrike.toInt()} CE',
+                      assetClass: DemoAssetClass.indexOption,
+                      optionType: DemoOptionType.ce,
+                      strikePrice: defaultStrike,
+                      expiry: OptionChainEngine.getExpiriesForSymbol(symbol).first,
+                      ltp: cePrice,
+                      lotSize: lotSize,
+                    );
+                  },
+                  child: Text('Buy ${defaultStrike.toInt()} CE', style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFFDC2626),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                  ),
+                  onPressed: () {
+                    final pePrice = OptionChainEngine.calculateOptionPremium(
+                      spotPrice: spot,
+                      strikePrice: defaultStrike,
+                      isCall: false,
+                      symbol: symbol,
+                    );
+                    _openTradeOrderSheet(
+                      symbol: symbol,
+                      displayName: '$symbol ${defaultStrike.toInt()} PE',
+                      assetClass: DemoAssetClass.indexOption,
+                      optionType: DemoOptionType.pe,
+                      strikePrice: defaultStrike,
+                      expiry: OptionChainEngine.getExpiriesForSymbol(symbol).first,
+                      ltp: pePrice,
+                      lotSize: lotSize,
+                    );
+                  },
+                  child: Text('Buy ${defaultStrike.toInt()} PE', style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuickStockTile(String symbol, String name, double defaultPrice, int lotSize) {
+    return Card(
+      elevation: 0,
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: const BorderSide(color: Color(0xFFE2E8F0)),
+      ),
+      child: ListTile(
+        title: Text(symbol, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+        subtitle: Text(name, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              icon: const Icon(Icons.candlestick_chart_rounded, size: 19, color: Color(0xFF4F46E5)),
+              tooltip: '$symbol Chart',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => StockChartScreen(symbol: symbol, fallbackLtp: defaultPrice),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(width: 2),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF0D9488),
+                side: const BorderSide(color: Color(0xFF0D9488)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              ),
+              onPressed: () {
+                _openTradeOrderSheet(
+                  symbol: symbol,
+                  displayName: symbol,
+                  assetClass: DemoAssetClass.stock,
+                  ltp: defaultPrice,
+                  lotSize: 1,
+                );
+              },
+              child: const Text('Trade Stock', style: TextStyle(fontSize: 10.5)),
+            ),
+            const SizedBox(width: 6),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF0D9488),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              ),
+              onPressed: () {
+                _openOptionChainModal(symbol);
+              },
+              child: const Text('Options', style: TextStyle(fontSize: 10.5)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOpenPositionsTab(DemoTradingSummary summary) {
+    final positions = _service.openPositions;
+
+    if (positions.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: const [
+                  // Big Green Candle
+                  _DemoCandleWidget(
+                    bodyHeight: 40,
+                    wickTop: 10,
+                    wickBottom: 10,
+                    width: 14,
+                    color: Color(0xFF10B981),
+                  ),
+                  SizedBox(width: 8),
+                  // Small Red Candle
+                  _DemoCandleWidget(
+                    bodyHeight: 24,
+                    wickTop: 7,
+                    wickBottom: 7,
+                    width: 12,
+                    color: Color(0xFFEF4444),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'No Open Demo Positions',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF334155)),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Switch to "Trade F&O" to place your first trade!',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF0D9488),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                icon: const Icon(Icons.add_shopping_cart, size: 17),
+                onPressed: () => _tabController.animateTo(0),
+                label: const Text('Explore Trade Market', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Active Positions (${positions.length})',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            ),
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: const Color(0xFFDC2626)),
+              icon: const Icon(Icons.close_fullscreen_rounded, size: 15),
+              onPressed: _showSquareOffAllConfirmation,
+              label: const Text('Square Off All', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+
+        ...positions.map((trade) {
+          final isProfit = trade.unrealizedPnl >= 0;
+
+          return Card(
+            margin: const EdgeInsets.symmetric(vertical: 5),
+            color: Colors.white,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: const BorderSide(color: Color(0xFFE2E8F0)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: trade.isBuy ? const Color(0xFF0D9488) : const Color(0xFFDC2626),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              trade.tradeType.name.toUpperCase(),
+                              style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF1F5F9),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              trade.productType.name.toUpperCase(),
+                              style: const TextStyle(color: Color(0xFF475569), fontSize: 9, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                          const SizedBox(width: 7),
+                          Text(
+                            trade.displayName,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        '${isProfit ? '+' : ''}${formatInr(trade.unrealizedPnl)}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13.5,
+                          color: isProfit ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 14, thickness: 0.6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Qty: ${trade.qty} (${trade.lots} lots)', style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+                          const SizedBox(height: 2),
+                          Text('Avg: ₹${trade.entryPrice.toStringAsFixed(2)}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Text('LTP: ₹${trade.currentLtp.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                          Text(
+                            '${isProfit ? '+' : ''}${trade.unrealizedPnlPercent.toStringAsFixed(2)}%',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.bold,
+                              color: isProfit ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                            ),
+                          ),
+                        ],
+                      ),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFEF4444),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        ),
+                        onPressed: () => _confirmSquareOffPosition(trade),
+                        child: const Text('Exit', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildAnalyticsTab(DemoTradingSummary summary) {
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        // Performance Stats
+        const Text('Trading Performance Metrics', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+        const SizedBox(height: 10),
+
+        Row(
+          children: [
+            Expanded(
+              child: _buildMetricTile(
+                title: 'Win Rate',
+                value: '${summary.winRatePercent.toStringAsFixed(1)}%',
+                color: summary.winRatePercent >= 50 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                subtitle: '${summary.winTradesCount}W / ${summary.lossTradesCount}L',
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _buildMetricTile(
+                title: 'Realized P&L',
+                value: '${summary.totalRealizedPnl >= 0 ? '+' : ''}${formatInr(summary.totalRealizedPnl)}',
+                color: summary.totalRealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                subtitle: '${summary.closedTradesCount} Closed Trades',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        // Closed Trades History
+        Text('Closed Trades History (${_service.closedTrades.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+        const SizedBox(height: 8),
+
+        if (_service.closedTrades.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 30),
+            child: Center(
+              child: Text(
+                'No closed trades yet. Exit open positions to see history here.',
+                style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
+              ),
+            ),
+          )
+        else
+          ..._service.closedTrades.map((c) {
+            final isProfit = c.realizedPnl >= 0;
+            return Card(
+              margin: const EdgeInsets.symmetric(vertical: 4),
+              color: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              child: ListTile(
+                dense: true,
+                title: Text(c.displayName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                subtitle: Text('Entry: ₹${c.entryPrice.toStringAsFixed(2)} • Exit: ₹${(c.exitPrice ?? c.currentLtp).toStringAsFixed(2)} • Qty: ${c.qty}', style: const TextStyle(fontSize: 11)),
+                trailing: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      '${isProfit ? '+' : ''}${formatInr(c.realizedPnl)}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12.5,
+                        color: isProfit ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                      ),
+                    ),
+                    Text(
+                      '${isProfit ? '+' : ''}${c.realizedPnlPercent.toStringAsFixed(2)}%',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: isProfit ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  Future<void> _confirmSquareOffPosition(DemoTrade trade) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: const [
+            Icon(Icons.warning_amber_rounded, color: Color(0xFFEF4444), size: 24),
+            SizedBox(width: 8),
+            Text('Exit Position?', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+          ],
+        ),
+        content: Text(
+          'Are you sure you want to square off ${trade.displayName} (${trade.qty} units @ ₹${trade.currentLtp.toStringAsFixed(2)})?',
+          style: const TextStyle(fontSize: 14, color: Color(0xFF475569)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFEF4444),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Exit Position', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await _service.squareOffPosition(trade.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Closed ${trade.displayName} position!'),
+            backgroundColor: const Color(0xFF10B981),
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _buildMetricTile({
+    required String title,
+    required String value,
+    required Color color,
+    required String subtitle,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+          const SizedBox(height: 4),
+          Text(value, style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold, color: color)),
+          const SizedBox(height: 3),
+          Text(subtitle, style: TextStyle(fontSize: 10, color: Colors.grey.shade500)),
+        ],
+      ),
+    );
+  }
+}
+
+class _DemoCandleWidget extends StatelessWidget {
+  final double bodyHeight;
+  final double wickTop;
+  final double wickBottom;
+  final double width;
+  final Color color;
+
+  const _DemoCandleWidget({
+    required this.bodyHeight,
+    required this.wickTop,
+    required this.wickBottom,
+    required this.width,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 2.2,
+          height: wickTop,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(1),
+          ),
+        ),
+        Container(
+          width: width,
+          height: bodyHeight,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(2.5),
+            boxShadow: [
+              BoxShadow(
+                color: color.withOpacity(0.25),
+                blurRadius: 4,
+                offset: const Offset(0, 1),
+              ),
+            ],
+          ),
+        ),
+        Container(
+          width: 2.2,
+          height: wickBottom,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(1),
+          ),
+        ),
+      ],
+    );
+  }
+}

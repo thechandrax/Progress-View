@@ -1,0 +1,573 @@
+"""Central Server Alert Evaluation Engine (Single-Stock & Group MTF + Continuous Cycle)."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+import logging
+from typing import Any, Callable, Optional
+
+from .feeds.market_hub import CentralMarketHub, classify_market
+from .indicators import Bar, compute_ema, compute_wilder_rsi, evaluate_condition, still_on_triggered_side
+from .push_fcm import FcmPushSender
+from .storage import ServerStorage
+
+log = logging.getLogger("progress_plus.alerts")
+
+_IST = timezone(timedelta(hours=5, minutes=30))
+_EST = timezone(timedelta(hours=-5))
+
+_TF_MINUTES = {"m1": 1, "m3": 3, "m5": 5, "m15": 15, "h1": 60, "d1": 1440}
+_TF_LABEL = {"m1": "1m", "m3": "3m", "m5": "5m", "m15": "15m", "h1": "1h", "d1": "1D"}
+
+
+def is_rule_market_open(rule: dict[str, Any], market_hours_only: bool, now_utc: Optional[datetime] = None) -> bool:
+    sym = str(rule.get("symbol") or "").upper()
+    ex = str(rule.get("exchange") or "NSE").upper()
+    if classify_market(sym, ex) == "CRYPTO":
+        return True
+    if not market_hours_only:
+        return True
+    ref = now_utc or datetime.now(timezone.utc)
+    if ex == "US":
+        us_now = ref.astimezone(_EST)
+        if us_now.weekday() >= 5:
+            return False
+        mins = us_now.hour * 60 + us_now.minute
+        return (9 * 60 + 25) <= mins <= (16 * 60 + 10)
+    ist_now = ref.astimezone(_IST)
+    if ist_now.weekday() >= 5:
+        return False
+    mins = ist_now.hour * 60 + ist_now.minute
+    return (9 * 60 + 14) <= mins <= (15 * 60 + 32)
+
+
+def required_timeframes(rule: dict[str, Any]) -> list[str]:
+    rtype = str(rule.get("type") or "rsi")
+    base_tf = str(rule.get("timeframe") or "m1")
+    if rtype != "combo":
+        return [base_tf]
+    tfs: list[str] = []
+    if rule.get("use_rsi_cond"):
+        tfs.append(str(rule.get("rsi_tf") or base_tf))
+    if rule.get("use_rsi2_cond"):
+        tfs.append(str(rule.get("rsi2_tf") or "d1"))
+    if rule.get("use_ema_cond"):
+        tfs.append(str(rule.get("ema_tf") or base_tf))
+    if rule.get("use_price_down"):
+        tfs.append("d1")
+    if not tfs and rule.get("use_price_cond"):
+        tfs.append(base_tf)
+    seen = []
+    for tf in tfs:
+        if tf not in seen:
+            seen.append(tf)
+    return seen or [base_tf]
+
+
+def _confirmed_bars(confirm_close: bool, bars: list[Bar], tf: str) -> list[Bar]:
+    if not confirm_close or len(bars) < 2:
+        return bars
+    # Drop latest bar when actively forming (standard Zero Fake Guard)
+    return bars[:-1]
+
+
+def _has_outlier(bars: list[Bar], tf: str) -> bool:
+    if len(bars) < 2 or tf == "d1":
+        return False
+    prev_c = bars[-2].close
+    curr_c = bars[-1].close
+    if prev_c <= 0 or curr_c <= 0:
+        return True
+    return abs(curr_c - prev_c) / prev_c > 0.25
+
+
+def evaluate_target(
+    *,
+    symbol: str,
+    rule: dict[str, Any],
+    bars_by_tf: dict[str, list[Bar]],
+    live_ltp: Optional[float],
+    live_prev_close: Optional[float],
+    prev_bar_iso: str,
+    prev_val: Optional[float],
+    prev_armed_locked: bool,
+    is_group: bool,
+    zero_fake_override: Optional[bool] = None,
+) -> dict[str, Any]:
+    rtype = str(rule.get("type") or "rsi")
+    condition = str(rule.get("condition") or "crossingDown")
+    frequency = str(rule.get("frequency") or "crossAndReset")
+    base_tf = str(rule.get("timeframe") or "m1")
+    target_val = float(rule.get("target_value") or 0.0)
+    rsi_max = float(rule["rsi_target_max"]) if rule.get("rsi_target_max") is not None else None
+    rsi_reset_below = float(rule["rsi_reset_below"]) if rule.get("rsi_reset_below") is not None else None
+    rsi_period = int(rule.get("rsi_period") or 14)
+    ema_period = int(rule.get("ema_period") or 20)
+    ema_slow = int(rule.get("ema_slow_period") or 50)
+    confirm_close = (
+        zero_fake_override
+        if zero_fake_override is not None
+        else bool(rule.get("confirm_candle_close", True))
+    )
+
+    exch = str(rule.get("exchange") or "NSE").upper()
+    is_usd = classify_market(symbol, exch) in ("CRYPTO", "US")
+    curr_sym = "$" if is_usd else "₹"
+    group_name = str(rule.get("group_name") or "")
+    prefix = f"[{group_name}] " if is_group and group_name else ""
+
+    def safe_bars(tf: str) -> Optional[list[Bar]]:
+        raw = bars_by_tf.get(tf) or []
+        if len(raw) < 2:
+            return None
+        c_bars = raw if rtype == "price" else _confirmed_bars(confirm_close, raw, tf)
+        if _has_outlier(c_bars, tf):
+            return None
+        return c_bars
+
+    current_val: Optional[float] = None
+    still_locked_side = False
+    bar_iso = ""
+    active_tf_label = _TF_LABEL.get(base_tf, "1m")
+    matched = False
+    title = f"{prefix}{symbol} Alert"
+    msg = ""
+
+    primary_raw = bars_by_tf.get(base_tf) or []
+    latest_price = (
+        live_ltp
+        if (live_ltp is not None and live_ltp > 0)
+        else (primary_raw[-1].close if primary_raw else None)
+    )
+
+    if rtype == "price":
+        if latest_price is None or latest_price <= 0:
+            return {"matched": False, "next_armed_locked": prev_armed_locked}
+        prev_price = prev_val if prev_val is not None else (primary_raw[-2].close if len(primary_raw) >= 2 else live_prev_close)
+        current_val = latest_price
+        still_locked_side = still_on_triggered_side(condition, latest_price, target_val)
+        bar_iso = primary_raw[-1].timestamp if primary_raw else datetime.now(timezone.utc).isoformat()[:16]
+        matched = evaluate_condition(condition, latest_price, prev_price, target_val)
+        title = f"{prefix}{symbol} Price Alert"
+        msg = f"LTP {curr_sym}{latest_price:.2f} ({condition} {curr_sym}{target_val:.2f})"
+
+    elif rtype == "rsi":
+        bars = safe_bars(base_tf)
+        if not bars or len(bars) < rsi_period + 8:
+            return {"matched": False, "next_armed_locked": prev_armed_locked}
+        rsi_snap = compute_wilder_rsi([b.close for b in bars], rsi_period)
+        if not rsi_snap:
+            return {"matched": False, "next_armed_locked": prev_armed_locked}
+        curr_rsi, prev_rsi = rsi_snap
+        current_val = curr_rsi
+        still_locked_side = still_on_triggered_side(condition, curr_rsi, target_val, rsi_max)
+        bar_iso = bars[-1].timestamp
+        matched = evaluate_condition(condition, curr_rsi, prev_rsi, target_val, target_max=rsi_max)
+        title = f"{prefix}{symbol} {_TF_LABEL.get(base_tf, '1m')} RSI({rsi_period}) Alert"
+        msg = f"RSI = {curr_rsi:.2f} ({condition} {target_val:.1f})"
+
+    elif rtype == "emaPrice":
+        bars = safe_bars(base_tf)
+        if not bars or len(bars) < ema_period + 5:
+            return {"matched": False, "next_armed_locked": prev_armed_locked}
+        closes = [b.close for b in bars]
+        ema_snap = compute_ema(closes, ema_period)
+        if not ema_snap:
+            return {"matched": False, "next_armed_locked": prev_armed_locked}
+        curr_c, prev_c = closes[-1], closes[-2]
+        curr_e, prev_e = ema_snap
+        current_val = curr_c
+        still_locked_side = still_on_triggered_side(condition, curr_c, curr_e)
+        bar_iso = bars[-1].timestamp
+        matched = evaluate_condition(condition, curr_c, prev_c, curr_e, prev_e)
+        title = f"{prefix}{symbol} {_TF_LABEL.get(base_tf, '1m')} EMA({ema_period}) Alert"
+        msg = f"Price {curr_sym}{curr_c:.2f} vs EMA({ema_period}) {curr_sym}{curr_e:.2f}"
+
+    elif rtype == "emaCross":
+        bars = safe_bars(base_tf)
+        req_p = max(ema_period, ema_slow)
+        if not bars or len(bars) < req_p + 5:
+            return {"matched": False, "next_armed_locked": prev_armed_locked}
+        closes = [b.close for b in bars]
+        fast = compute_ema(closes, ema_period)
+        slow = compute_ema(closes, ema_slow)
+        if not fast or not slow:
+            return {"matched": False, "next_armed_locked": prev_armed_locked}
+        current_val = fast[0]
+        still_locked_side = still_on_triggered_side(condition, fast[0], slow[0])
+        bar_iso = bars[-1].timestamp
+        matched = evaluate_condition(condition, fast[0], fast[1], slow[0], slow[1])
+        title = f"{prefix}{symbol} {_TF_LABEL.get(base_tf, '1m')} EMA Cross Alert"
+        msg = f"EMA({ema_period}) {curr_sym}{fast[0]:.2f} vs EMA({ema_slow}) {curr_sym}{slow[0]:.2f}"
+
+    elif rtype == "combo":
+        checks: list[bool] = []
+        side_states: list[bool] = []
+        parts: list[str] = []
+        tf_entries: list[tuple[int, str, str]] = []
+        fast_rsi_val: Optional[float] = None
+        fast_rsi_cond = "greaterThan"
+        fast_rsi_target = 45.0
+        fast_rsi_max: Optional[float] = None
+
+        if rule.get("use_price_cond"):
+            if latest_price is None or latest_price <= 0:
+                return {"matched": False, "next_armed_locked": prev_armed_locked}
+            p_cond = str(rule.get("price_cond") or "lessThan")
+            p_target = float(rule.get("price_target") or 0.0)
+            prev_p = prev_val if prev_val is not None else (primary_raw[-2].close if len(primary_raw) >= 2 else None)
+            checks.append(evaluate_condition(p_cond, latest_price, prev_p, p_target))
+            side_states.append(still_on_triggered_side(p_cond, latest_price, p_target))
+            current_val = current_val if current_val is not None else latest_price
+            parts.append(f"LTP {curr_sym}{latest_price:.2f}")
+
+        if rule.get("use_rsi_cond"):
+            r_tf = str(rule.get("rsi_tf") or base_tf)
+            bars = safe_bars(r_tf)
+            if not bars or len(bars) < rsi_period + 8:
+                return {"matched": False, "next_armed_locked": prev_armed_locked}
+            r_cond = str(rule.get("rsi_cond") or "lessThan")
+            r_target = float(rule.get("rsi_target") or 30.0)
+            r_max = float(rule["rsi_target_max"]) if rule.get("rsi_target_max") is not None else None
+            rsi_snap = compute_wilder_rsi([b.close for b in bars], rsi_period)
+            if not rsi_snap:
+                return {"matched": False, "next_armed_locked": prev_armed_locked}
+            checks.append(evaluate_condition(r_cond, rsi_snap[0], rsi_snap[1], r_target, target_max=r_max))
+            fast_rsi_val = rsi_snap[0]
+            fast_rsi_cond = r_cond
+            fast_rsi_target = r_target
+            fast_rsi_max = r_max
+            current_val = current_val if current_val is not None else rsi_snap[0]
+            parts.append(f"RSI({rsi_period})[{_TF_LABEL.get(r_tf, r_tf)}] {rsi_snap[0]:.1f}")
+            tf_entries.append((_TF_MINUTES.get(r_tf, 1), bars[-1].timestamp, _TF_LABEL.get(r_tf, r_tf)))
+
+        if rule.get("use_rsi2_cond"):
+            r2_tf = str(rule.get("rsi2_tf") or "d1")
+            r2_period = int(rule.get("rsi2_period") or 14)
+            bars = safe_bars(r2_tf)
+            if not bars or len(bars) < r2_period + 8:
+                return {"matched": False, "next_armed_locked": prev_armed_locked}
+            r2_cond = str(rule.get("rsi2_cond") or "greaterThan")
+            r2_target = float(rule.get("rsi2_target") or 60.0)
+            r2_max = float(rule["rsi2_target_max"]) if rule.get("rsi2_target_max") is not None else None
+            rsi2 = compute_wilder_rsi([b.close for b in bars], r2_period)
+            if not rsi2:
+                return {"matched": False, "next_armed_locked": prev_armed_locked}
+            checks.append(evaluate_condition(r2_cond, rsi2[0], rsi2[1], r2_target, target_max=r2_max))
+            side_states.append(still_on_triggered_side(r2_cond, rsi2[0], r2_target, r2_max))
+            current_val = current_val if current_val is not None else rsi2[0]
+            parts.append(f"RSI({r2_period})[{_TF_LABEL.get(r2_tf, r2_tf)}] {rsi2[0]:.1f}")
+            tf_entries.append((_TF_MINUTES.get(r2_tf, 1440), bars[-1].timestamp, _TF_LABEL.get(r2_tf, r2_tf)))
+
+        if rule.get("use_ema_cond"):
+            e_tf = str(rule.get("ema_tf") or base_tf)
+            bars = safe_bars(e_tf)
+            e_cond = str(rule.get("ema_cond") or "greaterThan")
+            e_cross = bool(rule.get("ema_is_cross", False))
+            req_p = max(ema_period, ema_slow) if e_cross else ema_period
+            if not bars or len(bars) < req_p + 5:
+                return {"matched": False, "next_armed_locked": prev_armed_locked}
+            closes = [b.close for b in bars]
+            if e_cross:
+                fast = compute_ema(closes, ema_period)
+                slow = compute_ema(closes, ema_slow)
+                if not fast or not slow:
+                    return {"matched": False, "next_armed_locked": prev_armed_locked}
+                checks.append(evaluate_condition(e_cond, fast[0], fast[1], slow[0], slow[1]))
+                side_states.append(still_on_triggered_side(e_cond, fast[0], slow[0]))
+                current_val = current_val if current_val is not None else fast[0]
+                parts.append(f"EMA{ema_period}/EMA{ema_slow}[{_TF_LABEL.get(e_tf, e_tf)}]")
+            else:
+                ema = compute_ema(closes, ema_period)
+                if not ema:
+                    return {"matched": False, "next_armed_locked": prev_armed_locked}
+                checks.append(evaluate_condition(e_cond, closes[-1], closes[-2], ema[0], ema[1]))
+                side_states.append(still_on_triggered_side(e_cond, closes[-1], ema[0]))
+                current_val = current_val if current_val is not None else closes[-1]
+                parts.append(f"EMA({ema_period})[{_TF_LABEL.get(e_tf, e_tf)}] {curr_sym}{ema[0]:.1f}")
+            tf_entries.append((_TF_MINUTES.get(e_tf, 1), bars[-1].timestamp, _TF_LABEL.get(e_tf, e_tf)))
+
+        if rule.get("use_price_down"):
+            d1_bars = bars_by_tf.get("d1") or []
+            if len(d1_bars) < 2:
+                return {"matched": False, "next_armed_locked": prev_armed_locked}
+            prev_day = live_prev_close if (live_prev_close and live_prev_close > 0) else d1_bars[-2].close
+            curr_p = latest_price if (latest_price and latest_price > 0) else d1_bars[-1].close
+            if prev_day <= 0 or curr_p <= 0:
+                return {"matched": False, "next_armed_locked": prev_armed_locked}
+            pct_down = ((prev_day - curr_p) / prev_day) * 100.0
+            min_down = float(rule.get("min_price_down_pct") or 0.0)
+            checks.append(pct_down >= min_down if min_down > 0 else curr_p < prev_day)
+            current_val = current_val if current_val is not None else curr_p
+            parts.append(f"at {curr_sym}{curr_p:.2f} Dn:{pct_down:.2f}%")
+
+        if not checks:
+            return {"matched": False, "next_armed_locked": prev_armed_locked}
+
+        if tf_entries:
+            tf_entries.sort(key=lambda t: t[0])
+            bar_iso = tf_entries[0][1]
+            active_tf_label = "+".join(dict.fromkeys(t[2] for t in tf_entries))
+        else:
+            bar_iso = datetime.now(timezone.utc).isoformat()[:16]
+
+        matched = all(checks)
+        if fast_rsi_val is not None:
+            exp_rst = rsi_reset_below if fast_rsi_cond in ("crossingUp", "greaterThan") else None
+            still_locked_side = still_on_triggered_side(
+                fast_rsi_cond, fast_rsi_val, fast_rsi_target, fast_rsi_max, exp_rst
+            )
+        else:
+            still_locked_side = bool(side_states) and all(side_states)
+        title = f"{prefix}{symbol} MTF Combo Alert"
+        msg = " • ".join(parts)
+
+    if current_val is None:
+        return {"matched": False, "next_armed_locked": prev_armed_locked}
+
+    next_armed_locked = prev_armed_locked
+    blocked_by_freq = frequency == "perCandle" and prev_bar_iso == bar_iso
+
+    if frequency == "crossAndReset":
+        if prev_armed_locked:
+            blocked_by_freq = True
+            if not still_locked_side:
+                next_armed_locked = False
+        elif matched:
+            next_armed_locked = True
+
+    if not matched or blocked_by_freq:
+        return {
+            "matched": False,
+            "display_value": current_val,
+            "bar_iso": bar_iso,
+            "next_armed_locked": next_armed_locked,
+        }
+
+    now_iso = datetime.now(_IST).strftime("%Y-%m-%dT%H:%M:%S")
+    log_obj = {
+        "id": f"{rule.get('id')}_{symbol}_{int(datetime.now().timestamp() * 1000)}",
+        "alert_id": str(rule.get("id")),
+        "symbol": symbol,
+        "title": title,
+        "message": msg,
+        "timeframe": active_tf_label,
+        "triggered_value": current_val,
+        "triggered_at": now_iso,
+        "source": "Group Scan • Central Server" if is_group else "Central Server",
+    }
+    return {
+        "matched": True,
+        "display_value": current_val,
+        "bar_iso": bar_iso,
+        "now_iso": now_iso,
+        "next_armed_locked": next_armed_locked,
+        "log": log_obj,
+    }
+
+
+class CentralAlertEngine:
+    """Periodically evaluates all stored device alerts using CentralMarketHub feeds."""
+
+    def __init__(
+        self,
+        hub: CentralMarketHub,
+        storage: ServerStorage,
+        fcm: FcmPushSender,
+        poll_seconds: int = 30,
+        on_trigger_ws: Optional[Callable[[str, dict[str, Any]], Any]] = None,
+    ) -> None:
+        self.hub = hub
+        self.storage = storage
+        self.fcm = fcm
+        self.poll_seconds = poll_seconds
+        self._on_trigger_ws = on_trigger_ws
+        self._task: Optional[asyncio.Task[None]] = None
+        self._running = False
+        self._eval_lock = asyncio.Lock()
+        self.last_cycle_at: Optional[str] = None
+        self.last_triggered_count: int = 0
+
+    def start(self) -> None:
+        if self._task is None or self._task.done():
+            self._running = True
+            self._task = asyncio.create_task(self._loop(), name="central-alert-loop")
+
+    async def stop(self) -> None:
+        self._running = False
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            self._task = None
+
+    async def _loop(self) -> None:
+        while self._running:
+            try:
+                await self.evaluate_all_devices()
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                log.warning("Alert cycle error: %s", exc)
+            await asyncio.sleep(self.poll_seconds)
+
+    async def evaluate_all_devices(self, device_id_filter: Optional[str] = None) -> list[dict[str, Any]]:
+        async with self._eval_lock:
+            devices = await self.storage.list_devices()
+            all_fired: list[dict[str, Any]] = []
+            for dev in devices:
+                dev_id = dev.get("device_id")
+                if not dev_id or (device_id_filter and dev_id != device_id_filter):
+                    continue
+                if not dev.get("bg_monitor_enabled", True):
+                    continue
+                fired = await self._evaluate_device(dev)
+                all_fired.extend(fired)
+            self.last_cycle_at = datetime.now(timezone.utc).isoformat()
+            self.last_triggered_count = len(all_fired)
+            return all_fired
+
+    async def _evaluate_device(self, dev: dict[str, Any]) -> list[dict[str, Any]]:
+        dev_id = str(dev["device_id"])
+        market_hours_only = bool(dev.get("market_hours_only", True))
+        zero_fake = bool(dev.get("zero_fake_guard_enabled", True))
+        fcm_token = dev.get("fcm_token")
+        rules = list(dev.get("alerts") or [])
+        if not rules:
+            return []
+
+        updated_rules: list[dict[str, Any]] = []
+        fired_logs: list[dict[str, Any]] = []
+        touched = False
+
+        for raw_rule in rules:
+            rule = dict(raw_rule)
+            if not rule.get("enabled", False) or not is_rule_market_open(rule, market_hours_only):
+                updated_rules.append(rule)
+                continue
+
+            req_tfs = required_timeframes(rule)
+            group_syms = list(rule.get("group_symbols") or [])
+            is_group = len(group_syms) > 0
+
+            if not is_group:
+                sym = str(rule.get("symbol") or "").upper()
+                ex = str(rule.get("exchange") or "NSE").upper()
+                tok = str(rule.get("angel_token") or "")
+                quotes = await self.hub.get_quotes([sym], exchanges={sym: ex}, tokens={sym: tok} if tok else None)
+                q = quotes.get(sym)
+                bars_by_tf = {
+                    tf: await self.hub.get_candles(sym, tf=tf, exchange=ex, token=tok or None)
+                    for tf in req_tfs
+                }
+                prev_v = float(rule["last_evaluated_value"]) if rule.get("last_evaluated_value") is not None else None
+                res = evaluate_target(
+                    symbol=sym,
+                    rule=rule,
+                    bars_by_tf=bars_by_tf,
+                    live_ltp=q.ltp if q else None,
+                    live_prev_close=q.prev_close if q else None,
+                    prev_bar_iso=str(rule.get("last_evaluated_bar_iso") or ""),
+                    prev_val=prev_v,
+                    prev_armed_locked=bool(rule.get("is_armed_locked", False)),
+                    is_group=False,
+                    zero_fake_override=zero_fake,
+                )
+                if res.get("next_armed_locked") != rule.get("is_armed_locked"):
+                    touched = True
+                rule["is_armed_locked"] = bool(res.get("next_armed_locked", False))
+                if res.get("display_value") is not None:
+                    rule["last_evaluated_value"] = res["display_value"]
+                    touched = True
+                if res.get("matched") and res.get("log"):
+                    touched = True
+                    if rule.get("frequency") == "once":
+                        rule["enabled"] = False
+                    rule["last_triggered_at"] = res["now_iso"]
+                    rule["last_evaluated_bar_iso"] = res["bar_iso"]
+                    lg = res["log"]
+                    fired_logs.append(lg)
+                    await self._dispatch_notification(fcm_token, dev_id, lg, ex, str(rule.get("timeframe") or "m1"))
+                updated_rules.append(rule)
+            else:
+                grp_tokens = dict(rule.get("group_tokens") or {})
+                grp_bars = dict(rule.get("group_last_bar_iso") or {})
+                grp_vals = dict(rule.get("group_last_values") or {})
+                grp_armed = dict(rule.get("group_armed_flags") or {})
+                grp_ex = str(rule.get("exchange") or "NSE").upper()
+                freq = str(rule.get("frequency") or "crossAndReset")
+
+                ex_map = {s: grp_ex for s in group_syms}
+                quotes = await self.hub.get_quotes(group_syms, exchanges=ex_map, tokens=grp_tokens)
+
+                for sym_raw in group_syms:
+                    sym = str(sym_raw).strip().upper()
+                    if not sym:
+                        continue
+                    if freq == "once" and grp_bars.get(sym) == "ONCE_DONE":
+                        continue
+                    ex = grp_ex if grp_ex in ("CRYPTO", "US") else ("BSE" if sym == "SENSEX" else "NSE")
+                    tok = str(grp_tokens.get(sym) or "")
+                    q = quotes.get(sym)
+                    bars_by_tf = {
+                        tf: await self.hub.get_candles(sym, tf=tf, exchange=ex, token=tok or None)
+                        for tf in req_tfs
+                    }
+                    prev_v = float(grp_vals[sym]) if sym in grp_vals and grp_vals[sym] is not None else None
+                    res = evaluate_target(
+                        symbol=sym,
+                        rule=rule,
+                        bars_by_tf=bars_by_tf,
+                        live_ltp=q.ltp if q else None,
+                        live_prev_close=q.prev_close if q else None,
+                        prev_bar_iso=str(grp_bars.get(sym) or ""),
+                        prev_val=prev_v,
+                        prev_armed_locked=bool(grp_armed.get(sym, False)),
+                        is_group=True,
+                        zero_fake_override=zero_fake,
+                    )
+                    grp_armed[sym] = bool(res.get("next_armed_locked", False))
+                    if res.get("display_value") is not None:
+                        grp_vals[sym] = res["display_value"]
+                        rule["last_evaluated_value"] = res["display_value"]
+                        touched = True
+                    if res.get("matched") and res.get("log"):
+                        touched = True
+                        grp_bars[sym] = "ONCE_DONE" if freq == "once" else str(res.get("bar_iso") or "")
+                        rule["last_triggered_at"] = res["now_iso"]
+                        lg = res["log"]
+                        fired_logs.append(lg)
+                        await self._dispatch_notification(fcm_token, dev_id, lg, ex, str(rule.get("timeframe") or "m1"))
+
+                rule["group_last_bar_iso"] = grp_bars
+                rule["group_last_values"] = grp_vals
+                rule["group_armed_flags"] = grp_armed
+                updated_rules.append(rule)
+
+        if touched:
+            await self.storage.save_device_alerts(dev_id, updated_rules)
+        if fired_logs:
+            await self.storage.append_history(dev_id, fired_logs)
+        return fired_logs
+
+    async def _dispatch_notification(
+        self,
+        fcm_token: Optional[str],
+        device_id: str,
+        log_obj: dict[str, Any],
+        exchange: str,
+        timeframe: str,
+    ) -> None:
+        await self.fcm.send_alert_push(
+            fcm_token,
+            title=str(log_obj.get("title") or "Stock Alert"),
+            body=str(log_obj.get("message") or ""),
+            symbol=str(log_obj.get("symbol") or ""),
+            exchange=exchange,
+            timeframe=timeframe,
+        )
+        if self._on_trigger_ws is not None:
+            await self._on_trigger_ws(device_id, {**log_obj, "exchange": exchange, "timeframe": timeframe})

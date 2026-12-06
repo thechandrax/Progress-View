@@ -1,0 +1,282 @@
+"""Persistent storage with instant local JSON store + optional Supabase PostgREST sync."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+import json
+import logging
+from pathlib import Path
+from typing import Any, Optional
+
+import httpx
+
+from .config import BASE_DIR, ServerSettings
+
+log = logging.getLogger("progress_plus.storage")
+
+DEFAULT_STORE_PATH = BASE_DIR / "data" / "state.json"
+
+
+class ServerStorage:
+    """Stores devices, stock groups, alerts, trigger logs, and backup snapshots."""
+
+    def __init__(self, settings: ServerSettings, store_path: Path = DEFAULT_STORE_PATH) -> None:
+        self.settings = settings
+        self.store_path = store_path
+        self.store_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = asyncio.Lock()
+        self._state: dict[str, Any] = {"devices": {}, "history": {}}
+        self._load_local()
+
+    def _load_local(self) -> None:
+        if self.store_path.exists():
+            try:
+                raw = json.loads(self.store_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    self._state = {
+                        "devices": dict(raw.get("devices") or {}),
+                        "history": dict(raw.get("history") or {}),
+                    }
+            except Exception as exc:
+                log.warning("Failed to load local store: %s", exc)
+
+    def _save_local(self) -> None:
+        self.store_path.write_text(
+            json.dumps(self._state, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    def _supabase_headers(self) -> dict[str, str]:
+        key = self.settings.supabase_service_key
+        headers = {
+            "apikey": key,
+            "Content-Type": "application/json",
+            "Prefer": "resolution=merge-duplicates,return=minimal",
+        }
+        # Legacy JWT service_role keys use Bearer header; sb_secret_* keys authenticate via apikey header
+        if key.startswith("eyJ"):
+            headers["Authorization"] = f"Bearer {key}"
+        return headers
+
+    async def load_all_from_supabase(self) -> int:
+        """Restores persisted devices and alert history from Supabase after cold start."""
+        if not self.settings.has_supabase:
+            return 0
+        loaded_count = 0
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                dev_resp = await client.get(
+                    f"{self.settings.supabase_url}/rest/v1/user_sync_state",
+                    headers=self._supabase_headers(),
+                    params={"select": "*", "order": "updated_at.desc", "limit": "500"},
+                )
+                if dev_resp.status_code == 200:
+                    rows = dev_resp.json()
+                    if isinstance(rows, list):
+                        async with self._lock:
+                            for row in rows:
+                                dev_id = str(row.get("device_id") or "").strip()
+                                if not dev_id:
+                                    continue
+                                existing = self._state["devices"].get(dev_id)
+                                merged = dict(row)
+                                if isinstance(existing, dict):
+                                    if existing.get("angel_config") and not merged.get("angel_config"):
+                                        merged["angel_config"] = existing.get("angel_config")
+                                    if existing.get("fcm_token") and not merged.get("fcm_token"):
+                                        merged["fcm_token"] = existing.get("fcm_token")
+                                self._state["devices"][dev_id] = merged
+                                loaded_count += 1
+
+                hist_resp = await client.get(
+                    f"{self.settings.supabase_url}/rest/v1/alert_history",
+                    headers=self._supabase_headers(),
+                    params={"select": "*", "order": "triggered_at.desc", "limit": "500"},
+                )
+                if hist_resp.status_code == 200:
+                    hist_rows = hist_resp.json()
+                    if isinstance(hist_rows, list):
+                        async with self._lock:
+                            by_dev: dict[str, list[dict[str, Any]]] = {}
+                            for hr in hist_rows:
+                                d = str(hr.get("device_id") or "").strip()
+                                if not d:
+                                    continue
+                                by_dev.setdefault(d, []).append(hr)
+                            for d, items in by_dev.items():
+                                existing_h = list(self._state["history"].get(d) or [])
+                                seen = {str(x.get("id")) for x in existing_h}
+                                merged_h = existing_h + [x for x in items if str(x.get("id")) not in seen]
+                                self._state["history"][d] = merged_h[:200]
+
+                async with self._lock:
+                    self._save_local()
+        except Exception as exc:
+            log.warning("Supabase bulk load failed: %s", exc)
+        return loaded_count
+
+    async def upsert_device_sync(self, payload: dict[str, Any]) -> dict[str, Any]:
+        device_id = str(payload["device_id"]).strip()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        record = {
+            "device_id": device_id,
+            "fcm_token": payload.get("fcm_token"),
+            "bg_monitor_enabled": bool(payload.get("bg_monitor_enabled", True)),
+            "market_hours_only": bool(payload.get("market_hours_only", True)),
+            "zero_fake_guard_enabled": bool(payload.get("zero_fake_guard_enabled", True)),
+            "angel_config": payload.get("angel_config"),
+            "alerts": list(payload.get("alerts") or []),
+            "groups": list(payload.get("groups") or []),
+            "backup_snapshot": payload.get("backup_snapshot"),
+            "updated_at": now_iso,
+        }
+
+        async with self._lock:
+            existing = self._state["devices"].get(device_id)
+            if record["backup_snapshot"] is None and isinstance(existing, dict):
+                record["backup_snapshot"] = existing.get("backup_snapshot")
+            if not record["fcm_token"] and isinstance(existing, dict):
+                record["fcm_token"] = existing.get("fcm_token")
+            self._state["devices"][device_id] = record
+            self._save_local()
+
+        if self.settings.has_supabase:
+            await self._push_device_to_supabase(record)
+        return record
+
+    async def update_fcm_token(self, device_id: str, fcm_token: str) -> dict[str, Any]:
+        clean_id = device_id.strip()
+        clean_tok = fcm_token.strip()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        async with self._lock:
+            dev = self._state["devices"].get(clean_id)
+            if isinstance(dev, dict):
+                record = {**dev, "fcm_token": clean_tok, "updated_at": now_iso}
+            else:
+                record = {
+                    "device_id": clean_id,
+                    "fcm_token": clean_tok,
+                    "bg_monitor_enabled": True,
+                    "market_hours_only": True,
+                    "zero_fake_guard_enabled": True,
+                    "angel_config": None,
+                    "alerts": [],
+                    "groups": [],
+                    "backup_snapshot": None,
+                    "updated_at": now_iso,
+                }
+            self._state["devices"][clean_id] = record
+            self._save_local()
+
+        if self.settings.has_supabase:
+            await self._push_device_to_supabase(record)
+        return record
+
+    async def get_device(self, device_id: str) -> Optional[dict[str, Any]]:
+        async with self._lock:
+            local = self._state["devices"].get(device_id)
+        if local is not None:
+            return local
+        if self.settings.has_supabase:
+            remote = await self._pull_device_from_supabase(device_id)
+            if remote is not None:
+                async with self._lock:
+                    self._state["devices"][device_id] = remote
+                    self._save_local()
+                return remote
+        return None
+
+    async def list_devices(self) -> list[dict[str, Any]]:
+        async with self._lock:
+            return list(self._state["devices"].values())
+
+    async def save_device_alerts(self, device_id: str, alerts: list[dict[str, Any]]) -> None:
+        async with self._lock:
+            dev = self._state["devices"].get(device_id)
+            if dev is None:
+                return
+            dev["alerts"] = alerts
+            dev["updated_at"] = datetime.now(timezone.utc).isoformat()
+            self._save_local()
+            snapshot = dict(dev)
+        if self.settings.has_supabase:
+            await self._push_device_to_supabase(snapshot)
+
+    async def append_history(self, device_id: str, new_logs: list[dict[str, Any]]) -> None:
+        if not new_logs:
+            return
+        async with self._lock:
+            hist = self._state["history"].setdefault(device_id, [])
+            existing_ids = {h.get("id") for h in hist}
+            fresh = [lg for lg in new_logs if lg.get("id") not in existing_ids]
+            if not fresh:
+                return
+            self._state["history"][device_id] = (fresh + hist)[:200]
+            self._save_local()
+
+        if self.settings.has_supabase:
+            await self._push_history_to_supabase(device_id, new_logs)
+
+    async def get_history(self, device_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        async with self._lock:
+            return list((self._state["history"].get(device_id) or [])[:limit])
+
+    async def _push_device_to_supabase(self, record: dict[str, Any]) -> None:
+        url = f"{self.settings.supabase_url}/rest/v1/user_sync_state"
+        body = {
+            "device_id": record["device_id"],
+            "fcm_token": record.get("fcm_token"),
+            "bg_monitor_enabled": record.get("bg_monitor_enabled", True),
+            "market_hours_only": record.get("market_hours_only", True),
+            "zero_fake_guard_enabled": record.get("zero_fake_guard_enabled", True),
+            "alerts": record.get("alerts") or [],
+            "groups": record.get("groups") or [],
+            "backup_snapshot": record.get("backup_snapshot"),
+            "updated_at": record.get("updated_at"),
+        }
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                await client.post(url, headers=self._supabase_headers(), json=body)
+        except Exception as exc:
+            log.warning("Supabase upsert failed: %s", exc)
+
+    async def _pull_device_from_supabase(self, device_id: str) -> Optional[dict[str, Any]]:
+        url = f"{self.settings.supabase_url}/rest/v1/user_sync_state"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    url,
+                    headers=self._supabase_headers(),
+                    params={"device_id": f"eq.{device_id}", "select": "*"},
+                )
+                if resp.status_code == 200:
+                    rows = resp.json()
+                    if isinstance(rows, list) and rows:
+                        return rows[0]
+        except Exception as exc:
+            log.warning("Supabase fetch failed: %s", exc)
+        return None
+
+    async def _push_history_to_supabase(self, device_id: str, logs: list[dict[str, Any]]) -> None:
+        url = f"{self.settings.supabase_url}/rest/v1/alert_history"
+        rows = [
+            {
+                "id": str(lg.get("id")),
+                "device_id": device_id,
+                "alert_id": lg.get("alert_id"),
+                "symbol": lg.get("symbol"),
+                "title": lg.get("title"),
+                "message": lg.get("message"),
+                "timeframe": lg.get("timeframe"),
+                "triggered_value": lg.get("triggered_value"),
+                "triggered_at": lg.get("triggered_at"),
+                "source": lg.get("source", "Central Server"),
+            }
+            for lg in logs
+        ]
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                await client.post(url, headers=self._supabase_headers(), json=rows)
+        except Exception as exc:
+            log.warning("Supabase history push failed: %s", exc)
