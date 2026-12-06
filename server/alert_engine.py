@@ -82,6 +82,55 @@ def _has_outlier(bars: list[Bar], tf: str) -> bool:
     return abs(curr_c - prev_c) / prev_c > 0.25
 
 
+def _tv_cond_op(cond: str) -> str:
+    if cond in ("lessThan", "crossingDown"):
+        return "<"
+    if cond in ("greaterThan", "crossingUp"):
+        return ">"
+    if cond == "between":
+        return "in"
+    return cond
+
+
+def _tv_num(val: float) -> str:
+    a = abs(val)
+    if a >= 100:
+        return f"{val:.1f}"
+    if a >= 1:
+        return f"{val:.2f}"
+    return f"{val:.4f}"
+
+
+def _tv_context_suffix(
+    *,
+    symbol: str,
+    latest_price: Optional[float],
+    prev_day_close: Optional[float],
+    daily_rsi: Optional[float],
+) -> str:
+    out = f" on {symbol}"
+    if latest_price is not None and latest_price > 0:
+        out += f" at {_tv_num(latest_price)}"
+        if prev_day_close is not None and prev_day_close > 0:
+            pct = ((latest_price - prev_day_close) / prev_day_close) * 100.0
+            if pct >= 0.05:
+                out += f" Up: {pct:.1f}%"
+            elif pct <= -0.05:
+                out += f" Dn: {abs(pct):.1f}%"
+    if daily_rsi is not None:
+        out += f" & D-RSI: {daily_rsi:.2f}"
+    return out
+
+
+def _append_daily_rsi_if_missing(log_obj: dict[str, Any], d1_bars: list[Bar]) -> None:
+    msg = str(log_obj.get("message") or "")
+    if "& D-RSI:" in msg or len(d1_bars) < 22:
+        return
+    snap = compute_wilder_rsi([b.close for b in d1_bars], 14)
+    if snap:
+        log_obj["message"] = f"{msg} & D-RSI: {snap[0]:.2f}"
+
+
 def evaluate_target(
     *,
     symbol: str,
@@ -114,8 +163,8 @@ def evaluate_target(
     exch = str(rule.get("exchange") or "NSE").upper()
     is_usd = classify_market(symbol, exch) in ("CRYPTO", "US")
     curr_sym = "$" if is_usd else "₹"
-    group_name = str(rule.get("group_name") or "")
-    prefix = f"[{group_name}] " if is_group and group_name else ""
+    group_name = str(rule.get("group_name") or "").strip()
+    alert_title = f"Alert on {group_name}" if (is_group and group_name) else f"Alert on {symbol}"
 
     def safe_bars(tf: str) -> Optional[list[Bar]]:
         raw = bars_by_tf.get(tf) or []
@@ -131,7 +180,7 @@ def evaluate_target(
     bar_iso = ""
     active_tf_label = _TF_LABEL.get(base_tf, "1m")
     matched = False
-    title = f"{prefix}{symbol} Alert"
+    title = alert_title
     msg = ""
 
     primary_raw = bars_by_tf.get(base_tf) or []
@@ -139,6 +188,19 @@ def evaluate_target(
         live_ltp
         if (live_ltp is not None and live_ltp > 0)
         else (primary_raw[-1].close if primary_raw else None)
+    )
+    d1_bars_all = bars_by_tf.get("d1") or []
+    resolved_prev_close = (
+        live_prev_close
+        if (live_prev_close is not None and live_prev_close > 0)
+        else (d1_bars_all[-2].close if len(d1_bars_all) >= 2 else None)
+    )
+    d1_rsi_snap = compute_wilder_rsi([b.close for b in d1_bars_all], 14) if len(d1_bars_all) >= 22 else None
+    suffix = _tv_context_suffix(
+        symbol=symbol,
+        latest_price=latest_price,
+        prev_day_close=resolved_prev_close,
+        daily_rsi=d1_rsi_snap[0] if d1_rsi_snap else None,
     )
 
     if rtype == "price":
@@ -149,8 +211,9 @@ def evaluate_target(
         still_locked_side = still_on_triggered_side(condition, latest_price, target_val)
         bar_iso = primary_raw[-1].timestamp if primary_raw else datetime.now(timezone.utc).isoformat()[:16]
         matched = evaluate_condition(condition, latest_price, prev_price, target_val)
-        title = f"{prefix}{symbol} Price Alert"
-        msg = f"LTP {curr_sym}{latest_price:.2f} ({condition} {curr_sym}{target_val:.2f})"
+        tf_up = _TF_LABEL.get(base_tf, "1m").upper()
+        title = alert_title
+        msg = f"Price {tf_up} {_tv_cond_op(condition)} {_tv_num(target_val)}{suffix}"
 
     elif rtype == "rsi":
         bars = safe_bars(base_tf)
@@ -164,8 +227,9 @@ def evaluate_target(
         still_locked_side = still_on_triggered_side(condition, curr_rsi, target_val, rsi_max)
         bar_iso = bars[-1].timestamp
         matched = evaluate_condition(condition, curr_rsi, prev_rsi, target_val, target_max=rsi_max)
-        title = f"{prefix}{symbol} {_TF_LABEL.get(base_tf, '1m')} RSI({rsi_period}) Alert"
-        msg = f"RSI = {curr_rsi:.2f} ({condition} {target_val:.1f})"
+        tf_up = _TF_LABEL.get(base_tf, "1m").upper()
+        title = alert_title
+        msg = f"RSI {tf_up} {_tv_cond_op(condition)} {curr_rsi:.1f}{suffix}"
 
     elif rtype == "emaPrice":
         bars = safe_bars(base_tf)
@@ -181,8 +245,9 @@ def evaluate_target(
         still_locked_side = still_on_triggered_side(condition, curr_c, curr_e)
         bar_iso = bars[-1].timestamp
         matched = evaluate_condition(condition, curr_c, prev_c, curr_e, prev_e)
-        title = f"{prefix}{symbol} {_TF_LABEL.get(base_tf, '1m')} EMA({ema_period}) Alert"
-        msg = f"Price {curr_sym}{curr_c:.2f} vs EMA({ema_period}) {curr_sym}{curr_e:.2f}"
+        tf_up = _TF_LABEL.get(base_tf, "1m").upper()
+        title = alert_title
+        msg = f"Price {tf_up} {_tv_cond_op(condition)} EMA({ema_period}){suffix}"
 
     elif rtype == "emaCross":
         bars = safe_bars(base_tf)
@@ -198,8 +263,9 @@ def evaluate_target(
         still_locked_side = still_on_triggered_side(condition, fast[0], slow[0])
         bar_iso = bars[-1].timestamp
         matched = evaluate_condition(condition, fast[0], fast[1], slow[0], slow[1])
-        title = f"{prefix}{symbol} {_TF_LABEL.get(base_tf, '1m')} EMA Cross Alert"
-        msg = f"EMA({ema_period}) {curr_sym}{fast[0]:.2f} vs EMA({ema_slow}) {curr_sym}{slow[0]:.2f}"
+        tf_up = _TF_LABEL.get(base_tf, "1m").upper()
+        title = alert_title
+        msg = f"EMA({ema_period}) {tf_up} {_tv_cond_op(condition)} EMA({ema_slow}){suffix}"
 
     elif rtype == "combo":
         checks: list[bool] = []
@@ -320,8 +386,13 @@ def evaluate_target(
             )
         else:
             still_locked_side = bool(side_states) and all(side_states)
-        title = f"{prefix}{symbol} MTF Combo Alert"
-        msg = " • ".join(parts)
+        lead_str = (
+            f"RSI {_TF_LABEL.get(str(rule.get('rsi_tf') or base_tf), '1m').upper()} {_tv_cond_op(fast_rsi_cond)} {fast_rsi_val:.1f}"
+            if fast_rsi_val is not None
+            else (parts[0] if parts else "MTF Combo")
+        )
+        title = alert_title
+        msg = f"{lead_str}{suffix}"
 
     if current_val is None:
         return {"matched": False, "next_armed_locked": prev_armed_locked}
@@ -489,6 +560,9 @@ class CentralAlertEngine:
                     rule["last_triggered_at"] = res["now_iso"]
                     rule["last_evaluated_bar_iso"] = res["bar_iso"]
                     lg = res["log"]
+                    if "d1" not in bars_by_tf:
+                        d1_lazy = await self.hub.get_candles(sym, tf="d1", exchange=ex, token=tok or None)
+                        _append_daily_rsi_if_missing(lg, d1_lazy)
                     fired_logs.append(lg)
                     await self._dispatch_notification(fcm_token, dev_id, lg, ex, str(rule.get("timeframe") or "m1"))
                 updated_rules.append(rule)
@@ -539,6 +613,9 @@ class CentralAlertEngine:
                         grp_bars[sym] = "ONCE_DONE" if freq == "once" else str(res.get("bar_iso") or "")
                         rule["last_triggered_at"] = res["now_iso"]
                         lg = res["log"]
+                        if "d1" not in bars_by_tf:
+                            d1_lazy = await self.hub.get_candles(sym, tf="d1", exchange=ex, token=tok or None)
+                            _append_daily_rsi_if_missing(lg, d1_lazy)
                         fired_logs.append(lg)
                         await self._dispatch_notification(fcm_token, dev_id, lg, ex, str(rule.get("timeframe") or "m1"))
 

@@ -180,7 +180,7 @@ class TechnicalAlertMonitorService : Service() {
 
         val notification = NotificationCompat.Builder(this, MONITOR_CHANNEL_ID)
             .setSmallIcon(iconRes)
-            .setContentTitle("Progress Plus • SmartAPI Alert Scanner")
+            .setContentTitle("Progress View • SmartAPI Alert Scanner")
             .setContentText(statusText)
             .setOngoing(true)
             .setSilent(true)
@@ -209,7 +209,7 @@ class TechnicalAlertMonitorService : Service() {
             )
             val notification = NotificationCompat.Builder(this, MONITOR_CHANNEL_ID)
                 .setSmallIcon(iconRes)
-                .setContentTitle("Progress Plus • SmartAPI Alert Scanner")
+                .setContentTitle("Progress View • SmartAPI Alert Scanner")
                 .setContentText(statusText)
                 .setOngoing(true)
                 .setSilent(true)
@@ -724,6 +724,49 @@ class TechnicalAlertMonitorService : Service() {
             else -> "Below"
         }
 
+        fun tvCondOp(cond: String): String = when (cond) {
+            "lessThan", "crossingDown" -> "<"
+            "greaterThan", "crossingUp" -> ">"
+            "between" -> "in"
+            else -> "<"
+        }
+
+        fun tvNum(valD: Double): String {
+            val a = kotlin.math.abs(valD)
+            return when {
+                a >= 100.0 -> String.format(Locale.US, "%.1f", valD)
+                a >= 1.0 -> String.format(Locale.US, "%.2f", valD)
+                else -> String.format(Locale.US, "%.4f", valD)
+            }
+        }
+
+        fun tvSuffix(ltp: Double?, prevClose: Double?, dRsi: Double?): String {
+            val sb = StringBuilder(" on $symbol")
+            if (ltp != null && ltp > 0.0) {
+                sb.append(" at ${tvNum(ltp)}")
+                if (prevClose != null && prevClose > 0.0) {
+                    val pct = ((ltp - prevClose) / prevClose) * 100.0
+                    if (pct >= 0.05) {
+                        sb.append(" Up: ${String.format(Locale.US, "%.1f", pct)}%")
+                    } else if (pct <= -0.05) {
+                        sb.append(" Dn: ${String.format(Locale.US, "%.1f", kotlin.math.abs(pct))}%")
+                    }
+                }
+            }
+            if (dRsi != null) {
+                sb.append(" & D-RSI: ${String.format(Locale.US, "%.2f", dRsi)}")
+            }
+            return sb.toString()
+        }
+
+        val alertTitle = if (isGroup && groupName.isNotBlank()) "Alert on ${groupName.trim()}" else "Alert on $symbol"
+        val primaryBars = barsByTf[baseTf]
+        val d1BarsAll = barsByTf["d1"]
+        val resolvedLtp = primaryBars?.lastOrNull()?.close
+        val resolvedPrevClose = if (d1BarsAll != null && d1BarsAll.size >= 2) d1BarsAll[d1BarsAll.size - 2].close else null
+        val dailyRsiVal = if (d1BarsAll != null && d1BarsAll.size >= 22) computeWilderRsi(d1BarsAll.map { it.close }, 14)?.first else null
+        val suffix = tvSuffix(resolvedLtp, resolvedPrevClose, dailyRsiVal)
+
         fun stillOnTriggeredSide(
             cond: String,
             curr: Double,
@@ -766,8 +809,8 @@ class TechnicalAlertMonitorService : Service() {
                 stillLockedSide = stillOnTriggeredSide(condition, currP, targetSetting)
                 barIso = raw.last().isoTime
                 matched = checkCondition(condition, currP, prevP, targetSetting, null, null)
-                title = "$prefix$symbol Price Alert"
-                msg = "LTP $curr${String.format(Locale.US, "%.2f", currP)} (${condLabel(condition)} $curr${String.format(Locale.US, "%.2f", targetSetting)})"
+                title = alertTitle
+                msg = "Price ${tfToLabel(baseTf).uppercase()} ${tvCondOp(condition)} ${tvNum(targetSetting)}$suffix"
             }
             "rsi" -> {
                 val evalBars = getSafeBars(baseTf) ?: return TargetEvalResult(false, nextArmedLocked = prevArmedLocked)
@@ -778,13 +821,8 @@ class TechnicalAlertMonitorService : Service() {
                 stillLockedSide = stillOnTriggeredSide(condition, res.first, targetSetting, rsiTargetMax)
                 barIso = evalBars.last().isoTime
                 matched = checkCondition(condition, res.first, res.second, targetSetting, null, rsiTargetMax)
-                title = "$prefix$symbol ${tfToLabel(baseTf)} RSI($rsiPeriod) Alert"
-                val rangeStr = if (condition == "between" && rsiTargetMax != null) {
-                    "${String.format(Locale.US, "%.1f", targetSetting)}–${String.format(Locale.US, "%.1f", rsiTargetMax)}"
-                } else {
-                    String.format(Locale.US, "%.1f", targetSetting)
-                }
-                msg = "RSI = ${String.format(Locale.US, "%.2f", res.first)} (${condLabel(condition)} $rangeStr)"
+                title = alertTitle
+                msg = "RSI ${tfToLabel(baseTf).uppercase()} ${tvCondOp(condition)} ${String.format(Locale.US, "%.1f", res.first)}$suffix"
             }
             "emaPrice" -> {
                 val evalBars = getSafeBars(baseTf) ?: return TargetEvalResult(false, nextArmedLocked = prevArmedLocked)
@@ -797,8 +835,8 @@ class TechnicalAlertMonitorService : Service() {
                 stillLockedSide = stillOnTriggeredSide(condition, currC, ema.first)
                 barIso = evalBars.last().isoTime
                 matched = checkCondition(condition, currC, prevC, ema.first, ema.second, null)
-                title = "$prefix$symbol ${tfToLabel(baseTf)} EMA($emaPeriod) Alert"
-                msg = "Price $curr${String.format(Locale.US, "%.2f", currC)} ${condLabel(condition)} EMA($emaPeriod) $curr${String.format(Locale.US, "%.2f", ema.first)}"
+                title = alertTitle
+                msg = "Price ${tfToLabel(baseTf).uppercase()} ${tvCondOp(condition)} EMA($emaPeriod)$suffix"
             }
             "emaCross" -> {
                 val evalBars = getSafeBars(baseTf) ?: return TargetEvalResult(false, nextArmedLocked = prevArmedLocked)
@@ -811,8 +849,8 @@ class TechnicalAlertMonitorService : Service() {
                 stillLockedSide = stillOnTriggeredSide(condition, fast.first, slow.first)
                 barIso = evalBars.last().isoTime
                 matched = checkCondition(condition, fast.first, fast.second, slow.first, slow.second, null)
-                title = "$prefix$symbol ${tfToLabel(baseTf)} EMA Cross Alert"
-                msg = "EMA($emaPeriod) $curr${String.format(Locale.US, "%.2f", fast.first)} ${condLabel(condition)} EMA($emaSlowPeriod) $curr${String.format(Locale.US, "%.2f", slow.first)}"
+                title = alertTitle
+                msg = "EMA($emaPeriod) ${tfToLabel(baseTf).uppercase()} ${tvCondOp(condition)} EMA($emaSlowPeriod)$suffix"
             }
             "combo" -> {
                 val usePrice = rule.optBoolean("use_price_cond", false)
@@ -955,8 +993,19 @@ class TechnicalAlertMonitorService : Service() {
                 } else {
                     sideStates.isNotEmpty() && sideStates.all { it }
                 }
-                title = "$prefix$symbol MTF Combo Alert"
-                msg = parts.joinToString(" • ")
+                title = alertTitle
+                val comboLead = if (fastRsiVal != null) {
+                    val rTfLabel = tfToLabel(rule.optString("rsi_tf", baseTf)).uppercase()
+                    "RSI $rTfLabel ${tvCondOp(fastRsiCond)} ${String.format(Locale.US, "%.1f", fastRsiVal)}"
+                } else {
+                    parts.firstOrNull() ?: "MTF Combo"
+                }
+                val comboSuffix = tvSuffix(
+                    if (latestPrice > 0.0) latestPrice else resolvedLtp,
+                    resolvedPrevClose,
+                    dailyRsiVal
+                )
+                msg = "$comboLead$comboSuffix"
             }
         }
 
@@ -1383,11 +1432,13 @@ class TechnicalAlertMonitorService : Service() {
             val smallIcon = applicationContext.resources.getIdentifier("ic_launcher", "mipmap", packageName)
             val iconRes = if (smallIcon != 0) smallIcon else android.R.drawable.ic_dialog_info
 
+            val alertGroupKey = "progress_view_alerts_group"
             val notification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
                 .setSmallIcon(iconRes)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body).setSummaryText(source))
+                .setGroup(alertGroupKey)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setSound(soundUri)
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
@@ -1396,6 +1447,18 @@ class TechnicalAlertMonitorService : Service() {
                 .build()
 
             nm.notify((System.currentTimeMillis() % 90000).toInt() + 100, notification)
+
+            val summary = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                .setSmallIcon(iconRes)
+                .setContentTitle("Progress View")
+                .setContentText(body)
+                .setStyle(NotificationCompat.InboxStyle().setSummaryText("Progress View Alerts"))
+                .setGroup(alertGroupKey)
+                .setGroupSummary(true)
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(91000, summary)
         } catch (_: Exception) {}
     }
 }

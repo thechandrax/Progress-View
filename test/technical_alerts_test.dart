@@ -412,7 +412,8 @@ void main() {
         liveQuote: Quote(symbol: 'BTCUSDT', ltp: 50800.0, prevClose: 50000.0, fetchedAt: DateTime.now()),
       );
       expect(outcome.triggerLog, isNotNull);
-      expect(outcome.triggerLog!.message, contains(r'$50800.00'));
+      expect(outcome.triggerLog!.title, 'Alert on BTCUSDT');
+      expect(outcome.triggerLog!.message, contains('on BTCUSDT at 50800.0'));
 
       final usRule = TechnicalAlertRule(
         id: 'us_1',

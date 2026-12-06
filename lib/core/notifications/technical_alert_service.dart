@@ -474,6 +474,50 @@ class TechnicalAlertService {
     );
   }
 
+  static String _tvCondOp(AlertCondition c) {
+    switch (c) {
+      case AlertCondition.lessThan:
+      case AlertCondition.crossingDown:
+        return '<';
+      case AlertCondition.greaterThan:
+      case AlertCondition.crossingUp:
+        return '>';
+      case AlertCondition.between:
+        return 'in';
+    }
+  }
+
+  static String _tvNum(double val) {
+    final absVal = val.abs();
+    if (absVal >= 100) return val.toStringAsFixed(1);
+    if (absVal >= 1) return val.toStringAsFixed(2);
+    return val.toStringAsFixed(4);
+  }
+
+  static String _tvContextSuffix({
+    required String symbol,
+    double? latestPrice,
+    double? prevDayClose,
+    double? dailyRsi,
+  }) {
+    final buf = StringBuffer(' on $symbol');
+    if (latestPrice != null && latestPrice > 0) {
+      buf.write(' at ${_tvNum(latestPrice)}');
+      if (prevDayClose != null && prevDayClose > 0) {
+        final pct = ((latestPrice - prevDayClose) / prevDayClose) * 100.0;
+        if (pct >= 0.05) {
+          buf.write(' Up: ${pct.toStringAsFixed(1)}%');
+        } else if (pct <= -0.05) {
+          buf.write(' Dn: ${pct.abs().toStringAsFixed(1)}%');
+        }
+      }
+    }
+    if (dailyRsi != null) {
+      buf.write(' & D-RSI: ${dailyRsi.toStringAsFixed(2)}');
+    }
+    return buf.toString();
+  }
+
   _EvalTargetOutcome _evaluateForSymbol({
     required String symbol,
     required TechnicalAlertRule rule,
@@ -517,10 +561,39 @@ class TechnicalAlertService {
     String? msg;
     String? activeTfLabel = rule.timeframe.label;
 
-    final groupPrefix = rule.isGroupRule && (rule.groupName ?? '').isNotEmpty
-        ? '[${rule.groupName}] '
-        : '';
+    final hasGroup = rule.isGroupRule && (rule.groupName ?? '').trim().isNotEmpty;
+    final alertTitle = hasGroup
+        ? 'Alert on ${rule.groupName!.trim()}'
+        : 'Alert on $symbol';
     final currSym = rule.currencySymbol;
+
+    final d1ListAll = candlesByTf[AlertTimeframe.d1] ?? const [];
+    final rsiTfRaw = candlesByTf[rule.effectiveRsiTimeframe] ?? const [];
+    final double? suffixLtp = latestPrice ??
+        (rsiTfRaw.isNotEmpty
+            ? rsiTfRaw.last.close
+            : (d1ListAll.isNotEmpty ? d1ListAll.last.close : null));
+    double? resolvedPrevDayClose;
+    if (liveQuote != null && liveQuote.prevClose > 0) {
+      resolvedPrevDayClose = liveQuote.prevClose;
+    } else if (d1ListAll.length >= 2) {
+      final refNow = now ?? DateTime.now();
+      final lastD = d1ListAll.last.timestamp;
+      final isToday = lastD.year == refNow.year &&
+          lastD.month == refNow.month &&
+          lastD.day == refNow.day;
+      resolvedPrevDayClose =
+          isToday ? d1ListAll[d1ListAll.length - 2].close : d1ListAll.last.close;
+    }
+    final double? dailyRsiVal = d1ListAll.length >= 22
+        ? TechnicalIndicators.computeWilderRsi(d1ListAll, period: 14)?.current
+        : null;
+    final suffix = _tvContextSuffix(
+      symbol: symbol,
+      latestPrice: suffixLtp,
+      prevDayClose: resolvedPrevDayClose,
+      dailyRsi: dailyRsiVal,
+    );
 
     if (rule.type == TechnicalAlertType.price) {
       if (latestPrice == null || latestPrice <= 0) {
@@ -546,8 +619,8 @@ class TechnicalAlertService {
         previous: prevPrice,
         target: rule.targetValue,
       );
-      title = '$groupPrefix$symbol Price Alert';
-      msg = 'LTP $currSym${latestPrice.toStringAsFixed(2)} (${rule.condition.label} $currSym${rule.targetValue.toStringAsFixed(2)})';
+      title = alertTitle;
+      msg = 'Price ${rule.timeframe.label.toUpperCase()} ${_tvCondOp(rule.condition)} ${_tvNum(rule.targetValue)}$suffix';
     } else if (rule.type == TechnicalAlertType.rsi) {
       final cList = confirmedFor(rule.timeframe);
       if (cList == null) return _EvalTargetOutcome(matched: false, nextArmedLocked: prevArmedLocked);
@@ -569,8 +642,8 @@ class TechnicalAlertService {
       );
       barIso = block.barIso;
       matched = block.ok;
-      title = '$groupPrefix$symbol ${rule.timeframe.label} RSI(${rule.rsiPeriod}) Alert';
-      msg = 'RSI = ${block.value.toStringAsFixed(2)} (${rule.condition.label} ${rule.targetValue.toStringAsFixed(1)})';
+      title = alertTitle;
+      msg = 'RSI ${rule.timeframe.label.toUpperCase()} ${_tvCondOp(rule.condition)} ${block.value.toStringAsFixed(1)}$suffix';
     } else if (rule.type == TechnicalAlertType.emaPrice) {
       final cList = confirmedFor(rule.timeframe);
       if (cList == null) return _EvalTargetOutcome(matched: false, nextArmedLocked: prevArmedLocked);
@@ -581,7 +654,7 @@ class TechnicalAlertService {
         slowPeriod: rule.emaSlowPeriod,
         isCross: false,
         condition: rule.condition,
-        currencySymbol: currSym,
+        currencySymbol: '',
       );
       if (block == null) return _EvalTargetOutcome(matched: false, nextArmedLocked: prevArmedLocked);
       displayVal = block.value;
@@ -592,8 +665,8 @@ class TechnicalAlertService {
       );
       barIso = block.barIso;
       matched = block.ok;
-      title = '$groupPrefix$symbol ${rule.timeframe.label} EMA(${rule.emaPeriod}) Alert';
-      msg = '${block.detail} (${rule.condition.label})';
+      title = alertTitle;
+      msg = 'Price ${rule.timeframe.label.toUpperCase()} ${_tvCondOp(rule.condition)} EMA(${rule.emaPeriod})$suffix';
     } else if (rule.type == TechnicalAlertType.emaCross) {
       final cList = confirmedFor(rule.timeframe);
       if (cList == null) return _EvalTargetOutcome(matched: false, nextArmedLocked: prevArmedLocked);
@@ -614,8 +687,8 @@ class TechnicalAlertService {
       );
       barIso = block.barIso;
       matched = block.ok;
-      title = '$groupPrefix$symbol ${rule.timeframe.label} EMA Cross Alert';
-      msg = '${block.detail} (${rule.condition.label})';
+      title = alertTitle;
+      msg = 'EMA(${rule.emaPeriod}) ${rule.timeframe.label.toUpperCase()} ${_tvCondOp(rule.condition)} EMA(${rule.emaSlowPeriod})$suffix';
     } else if (rule.type == TechnicalAlertType.combo) {
       final activeChecks = <bool>[];
       final detailParts = <String>[];
@@ -783,8 +856,11 @@ class TechnicalAlertService {
       } else {
         stillLockedSide = comboSideStates.isNotEmpty && comboSideStates.every((v) => v);
       }
-      title = '$groupPrefix$symbol MTF Combo Alert';
-      msg = detailParts.join(' • ');
+      final primaryLead = fastRsiCurr != null
+          ? 'RSI ${rule.effectiveRsiTimeframe.label.toUpperCase()} ${_tvCondOp(rule.rsiCondition)} ${fastRsiCurr.toStringAsFixed(1)}'
+          : (detailParts.isNotEmpty ? detailParts.first : 'MTF Combo');
+      title = alertTitle;
+      msg = '$primaryLead$suffix';
     }
 
     if (displayVal == null) {
@@ -1323,8 +1399,11 @@ class TechnicalAlertService {
         }
       }
 
+      // Cloud Central Server runs 24/7 via FCM push, so hide the sticky local foreground service when cloud mode is active.
+      final localBgEnabled = bgEnabled && !CentralServerClient.instance.isEnabled;
+
       await _systemChannel.invokeMethod('syncTechnicalAlerts', {
-        'enabled': bgEnabled,
+        'enabled': localBgEnabled,
         'marketHoursOnly': marketHoursOnly,
         'alertsJson': jsonEncode(enriched.map((a) => a.toMap()).toList()),
         'angelConfig': {

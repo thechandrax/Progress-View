@@ -798,6 +798,9 @@ class MainActivity : FlutterActivity() {
             .bigText(detailedText)
             .setSummaryText(source ?: "Market News")
 
+        val alertGroupKey = "progress_view_alerts_group"
+        val isAlertNotif = !symbol.isNullOrBlank()
+
         val notificationBuilder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(iconRes)
             .setContentTitle(title)
@@ -808,6 +811,10 @@ class MainActivity : FlutterActivity() {
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
+
+        if (isAlertNotif) {
+            notificationBuilder.setGroup(alertGroupKey)
+        }
 
         if (!url.isNullOrBlank()) {
             val browserPi = PendingIntent.getActivity(
@@ -826,5 +833,19 @@ class MainActivity : FlutterActivity() {
         }
 
         notificationManager.notify(notificationId, notificationBuilder.build())
+
+        if (isAlertNotif) {
+            val summary = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+                .setSmallIcon(iconRes)
+                .setContentTitle("Progress View")
+                .setContentText(body)
+                .setStyle(NotificationCompat.InboxStyle().setSummaryText("Progress View Alerts"))
+                .setGroup(alertGroupKey)
+                .setGroupSummary(true)
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                .setAutoCancel(true)
+                .build()
+            notificationManager.notify(91000, summary)
+        }
     }
 }

@@ -267,8 +267,8 @@ def create_app(
 
         dev_id = str(target["device_id"])
         fcm_token = target.get("fcm_token")
-        title = "Progress View Test Alert"
-        body = "Cloud FCM Push & Live WebSocket Alerts are working!"
+        title = "Alert on BTCUSDT"
+        body = "RSI 1M > 55.0 on BTCUSDT at 45000.0 Up: 0.5%"
         log_obj = {
             "id": "test_push",
             "symbol": "BTCUSDT",
@@ -276,7 +276,7 @@ def create_app(
             "timeframe": "m1",
             "title": title,
             "message": body,
-            "source": "Central Server Test",
+            "source": "Progress View",
         }
         await ws_manager.send_alert(dev_id, log_obj)
         fcm_sent = await fcm.send_alert_push(

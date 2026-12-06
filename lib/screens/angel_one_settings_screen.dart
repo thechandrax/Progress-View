@@ -84,11 +84,19 @@ class _AngelOneSettingsScreenState extends ConsumerState<AngelOneSettingsScreen>
     super.dispose();
   }
 
-  Future<void> _saveCentralServerSettings({bool showToast = true}) async {
+  Future<void> _saveCentralServerSettings({
+    bool showToast = true,
+    bool syncNative = false,
+  }) async {
     await CentralServerClient.instance.saveSettings(
       enabled: _centralEnabled,
       url: _serverUrlCtrl.text,
     );
+    if (syncNative) {
+      await ref.read(technicalAlertServiceProvider).syncToNative(
+            angelOne: ref.read(priceServiceProvider).angelOne,
+          );
+    }
     if (mounted) {
       setState(() {
         _serverUrlCtrl.text = CentralServerClient.instance.serverUrl;
@@ -563,7 +571,7 @@ class _AngelOneSettingsScreenState extends ConsumerState<AngelOneSettingsScreen>
                             value: _centralEnabled,
                             onChanged: (val) {
                               setState(() => _centralEnabled = val);
-                              _saveCentralServerSettings();
+                              _saveCentralServerSettings(syncNative: true);
                             },
                           ),
                         ],

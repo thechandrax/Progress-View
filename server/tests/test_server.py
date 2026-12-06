@@ -245,6 +245,8 @@ def test_fastapi_sync_quotes_candles_and_alert_trigger(tmp_path: Path) -> None:
         assert chk.status_code == 200
         assert chk.json()["triggered_count"] == 1
         assert chk.json()["triggered"][0]["symbol"] == "BTCUSDT"
+        assert chk.json()["triggered"][0]["title"] == "Alert on BTCUSDT"
+        assert "on BTCUSDT at " in chk.json()["triggered"][0]["message"]
 
         pulled = client.get("/api/v1/sync/dev_test_1")
         assert pulled.status_code == 200
