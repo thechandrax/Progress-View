@@ -69,7 +69,14 @@ class ServerStorage:
                 merged["angel_config"] = clean_snap.pop("_angel_config")
             if isinstance(clean_snap.get("_alert_format"), dict):
                 merged["alert_format"] = clean_snap.pop("_alert_format")
+            if isinstance(clean_snap.get("_fcm_tokens"), list):
+                merged["fcm_tokens"] = [str(t).strip() for t in clean_snap.pop("_fcm_tokens") if str(t).strip()]
             merged["backup_snapshot"] = clean_snap or None
+        toks = list(merged.get("fcm_tokens") or [])
+        prim = str(merged.get("fcm_token") or "").strip()
+        if prim and prim not in toks:
+            toks.insert(0, prim)
+        merged["fcm_tokens"] = toks[:10]
         return merged
 
     async def load_all_from_supabase(self) -> int:
@@ -99,6 +106,11 @@ class ServerStorage:
                                         merged["angel_config"] = existing.get("angel_config")
                                     if existing.get("alert_format") and not merged.get("alert_format"):
                                         merged["alert_format"] = existing.get("alert_format")
+                                    ex_toks = list(existing.get("fcm_tokens") or [])
+                                    for t in ex_toks:
+                                        if t not in merged["fcm_tokens"]:
+                                            merged["fcm_tokens"].append(t)
+                                    merged["fcm_tokens"] = merged["fcm_tokens"][:10]
                                     if existing.get("fcm_token") and not merged.get("fcm_token"):
                                         merged["fcm_token"] = existing.get("fcm_token")
                                 self._state["devices"][dev_id] = merged
@@ -134,9 +146,11 @@ class ServerStorage:
     async def upsert_device_sync(self, payload: dict[str, Any]) -> dict[str, Any]:
         device_id = str(payload["device_id"]).strip()
         now_iso = datetime.now(timezone.utc).isoformat()
+        new_tok = str(payload.get("fcm_token") or "").strip() or None
         record = {
             "device_id": device_id,
-            "fcm_token": payload.get("fcm_token"),
+            "fcm_token": new_tok,
+            "fcm_tokens": [new_tok] if new_tok else [],
             "bg_monitor_enabled": bool(payload.get("bg_monitor_enabled", True)),
             "market_hours_only": bool(payload.get("market_hours_only", True)),
             "zero_fake_guard_enabled": bool(payload.get("zero_fake_guard_enabled", True)),
@@ -154,8 +168,18 @@ class ServerStorage:
                 record["backup_snapshot"] = existing.get("backup_snapshot")
             if record["alert_format"] is None and isinstance(existing, dict):
                 record["alert_format"] = existing.get("alert_format")
-            if not record["fcm_token"] and isinstance(existing, dict):
-                record["fcm_token"] = existing.get("fcm_token")
+            if isinstance(existing, dict):
+                merged_toks = list(record["fcm_tokens"])
+                for t in list(existing.get("fcm_tokens") or []):
+                    ts = str(t).strip()
+                    if ts and ts not in merged_toks:
+                        merged_toks.append(ts)
+                old_prim = str(existing.get("fcm_token") or "").strip()
+                if old_prim and old_prim not in merged_toks:
+                    merged_toks.append(old_prim)
+                record["fcm_tokens"] = merged_toks[:10]
+                if not record["fcm_token"] and merged_toks:
+                    record["fcm_token"] = merged_toks[0]
             self._state["devices"][device_id] = record
             self._save_local()
 
@@ -170,11 +194,15 @@ class ServerStorage:
         async with self._lock:
             dev = self._state["devices"].get(clean_id)
             if isinstance(dev, dict):
-                record = {**dev, "fcm_token": clean_tok, "updated_at": now_iso}
+                toks = [t for t in list(dev.get("fcm_tokens") or []) if t and t != clean_tok]
+                if clean_tok:
+                    toks.insert(0, clean_tok)
+                record = {**dev, "fcm_token": clean_tok, "fcm_tokens": toks[:10], "updated_at": now_iso}
             else:
                 record = {
                     "device_id": clean_id,
                     "fcm_token": clean_tok,
+                    "fcm_tokens": [clean_tok] if clean_tok else [],
                     "bg_monitor_enabled": True,
                     "market_hours_only": True,
                     "zero_fake_guard_enabled": True,
@@ -191,13 +219,28 @@ class ServerStorage:
             await self._push_device_to_supabase(record)
         return record
 
-    async def clear_fcm_token(self, device_id: str) -> None:
+    async def clear_fcm_token(self, device_id: str, dead_token: Optional[str] = None) -> None:
         clean_id = device_id.strip()
         async with self._lock:
             dev = self._state["devices"].get(clean_id)
-            if not isinstance(dev, dict) or not dev.get("fcm_token"):
+            if not isinstance(dev, dict):
                 return
-            dev["fcm_token"] = None
+            toks = list(dev.get("fcm_tokens") or [])
+            prim = str(dev.get("fcm_token") or "").strip()
+            if prim and prim not in toks:
+                toks.insert(0, prim)
+            if dead_token:
+                dead = dead_token.strip()
+                if dead not in toks and prim != dead:
+                    return
+                toks = [t for t in toks if t != dead]
+                dev["fcm_tokens"] = toks
+                dev["fcm_token"] = toks[0] if toks else None
+            else:
+                if not prim and not toks:
+                    return
+                dev["fcm_token"] = None
+                dev["fcm_tokens"] = []
             dev["updated_at"] = datetime.now(timezone.utc).isoformat()
             self._save_local()
             snapshot = dict(dev)
@@ -266,6 +309,9 @@ class ServerStorage:
         alert_fmt = record.get("alert_format")
         if isinstance(alert_fmt, dict) and alert_fmt:
             snap_payload = {**(snap_payload or {}), "_alert_format": alert_fmt}
+        fcm_toks = list(record.get("fcm_tokens") or [])
+        if fcm_toks:
+            snap_payload = {**(snap_payload or {}), "_fcm_tokens": fcm_toks}
 
         body = {
             "device_id": record["device_id"],

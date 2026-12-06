@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/portfolio_repository.dart';
 import '../demo_trading/demo_trading_service.dart';
 import '../notifications/technical_alert_service.dart';
+import 'central_server_client.dart';
 import 'local_storage_sync.dart';
 
 class GoogleUserProfile {
@@ -173,7 +175,7 @@ class CloudBackupService {
   }
 
   // 2. Export full backup map with accounts, holdings, demo trading, and saved averages
-  Future<Map<String, dynamic>> exportFullBackupMap() async {
+  Future<Map<String, dynamic>> exportFullBackupMap({bool forCloud = false}) async {
     final baseData = await _repo.exportPortfolioData();
     final prefs = await SharedPreferences.getInstance();
 
@@ -207,7 +209,9 @@ class CloudBackupService {
     fullData['exported_at'] = DateTime.now().toIso8601String();
     fullData['demo_trading'] = demoTradingState;
     fullData['saved_averages'] = savedAverages;
-    fullData['angel_settings'] = angelSettings;
+    if (!forCloud) {
+      fullData['angel_settings'] = angelSettings;
+    }
     if (googleProfile != null) {
       fullData['google_profile'] = googleProfile;
     }
@@ -262,9 +266,103 @@ class CloudBackupService {
       try {
         await _systemChannel.invokeMethod<String>('saveBackupExternal', {'json': jsonStr});
       } catch (_) {}
+
+      // Auto-sync Profiles, Holdings, Demo Trading, Saved Averages & Alerts to Supabase when logged in
+      if (!Platform.environment.containsKey('FLUTTER_TEST') &&
+          CentralServerClient.instance.isLoggedIn) {
+        unawaited(syncFullSnapshotToCloud());
+      }
     } catch (e) {
       debugPrint('Auto-save snapshot error: $e');
     }
+  }
+
+  /// Pushes complete portfolio snapshot (Profiles, Transactions, Demo Trading, Saved Averages, Alerts) to Supabase cloud.
+  Future<bool> syncFullSnapshotToCloud() async {
+    try {
+      await CentralServerClient.instance.ensureLoaded();
+      if (!CentralServerClient.instance.isEnabled) return false;
+      final snapshot = await exportFullBackupMap(forCloud: true);
+      final ok = await TechnicalAlertService.instance.syncToCentralServer(backupSnapshot: snapshot);
+      if (ok) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_kLastSyncTimeKey, DateTime.now().toIso8601String());
+      }
+      return ok;
+    } catch (e) {
+      debugPrint('Cloud snapshot sync error: $e');
+      return false;
+    }
+  }
+
+  /// Restores user's full portfolio, demo trading, saved averages, alerts & groups from Supabase cloud.
+  Future<RestoreResult> restoreFromCloudAccount() async {
+    try {
+      final data = await CentralServerClient.instance.pullState();
+      if (data == null) {
+        return const RestoreResult(
+          success: false,
+          message: 'No cloud backup found yet for this account.',
+        );
+      }
+
+      await TechnicalAlertService.instance.applyPulledCloudState(data);
+      final snap = data['backup_snapshot'];
+      if (snap is Map) {
+        return await restoreFromData(
+          Map<String, dynamic>.from(snap),
+          source: 'Supabase Cloud',
+        );
+      }
+      return const RestoreResult(
+        success: true,
+        message: 'Restored alerts, groups & history from Supabase Cloud!',
+        source: 'Supabase Cloud',
+      );
+    } catch (e) {
+      return RestoreResult(
+        success: false,
+        message: 'Cloud restore failed: $e',
+        error: e.toString(),
+      );
+    }
+  }
+
+  /// Called right after Sign In / Sign Up: restores existing cloud data, or uploads local data on fresh account.
+  Future<({bool restored, bool uploaded, String message})> syncAfterAuth() async {
+    final data = await CentralServerClient.instance.pullState();
+    if (data != null) {
+      final snap = data['backup_snapshot'];
+      final hasSnap = snap is Map && _backupHasData(Map<String, dynamic>.from(snap));
+      final hasAlerts = (data['alerts'] as List?)?.isNotEmpty ?? false;
+      final hasGroups = (data['groups'] as List?)?.isNotEmpty ?? false;
+      if (hasSnap || hasAlerts || hasGroups) {
+        await TechnicalAlertService.instance.applyPulledCloudState(data);
+        if (hasSnap) {
+          final res = await restoreFromData(
+            Map<String, dynamic>.from(snap),
+            source: 'Supabase Cloud',
+          );
+          if (res.success) {
+            return (restored: true, uploaded: false, message: res.message);
+          }
+        }
+        return (
+          restored: true,
+          uploaded: false,
+          message: 'Synced alerts, stock groups & history from Supabase Cloud.',
+        );
+      }
+    }
+
+    final uploaded = await syncFullSnapshotToCloud();
+    return (
+      restored: false,
+      uploaded: uploaded,
+      message: uploaded
+          ? 'Saved your Profiles, Holdings, Demo Trading & Alerts to Cloud!'
+          : 'Signed in! Data will auto-sync to Cloud when online.',
+    );
   }
 
   // 5. Save backup file to device downloads / MediaStore PNG Vault / documents directories
@@ -704,6 +802,17 @@ class CloudBackupService {
           txs.isEmpty &&
           demoEmpty &&
           savedAvgs.isEmpty &&
+          CentralServerClient.instance.isLoggedIn) {
+        final cloudRes = await restoreFromCloudAccount();
+        if (cloudRes.success) {
+          return true;
+        }
+      }
+
+      if (accounts.isEmpty &&
+          txs.isEmpty &&
+          demoEmpty &&
+          savedAvgs.isEmpty &&
           googleUser == null) {
         final result = await restoreFromLocalBackup();
         if (result.success) {
@@ -719,15 +828,16 @@ class CloudBackupService {
     return false;
   }
 
-  // 10. Sync to Google Cloud / Local File
+  // 10. Sync to Cloud (Supabase when logged in) & Device Backup File
   Future<bool> syncToGoogleCloud() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final filePath = await saveBackupToFile();
+      final cloudOk = await syncFullSnapshotToCloud();
 
       final now = DateTime.now();
       await prefs.setString(_kLastSyncTimeKey, now.toIso8601String());
-      return filePath != null;
+      return cloudOk || filePath != null;
     } catch (e) {
       debugPrint('Google sync error: $e');
       return false;

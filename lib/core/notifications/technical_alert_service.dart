@@ -1628,11 +1628,8 @@ class TechnicalAlertService {
     );
   }
 
-  /// Pulls synced Stock Groups, Alerts & History from the Central Server / Supabase cloud.
-  Future<bool> pullFromCentralServer({AngelOneService? angelOne}) async {
-    final data = await CentralServerClient.instance.pullState();
-    if (data == null) return false;
-
+  /// Applies pulled state payload (monitor flags, alert format, groups, alerts, history) into local storage.
+  Future<void> applyPulledCloudState(Map<String, dynamic> data) async {
     final prefs = await SharedPreferences.getInstance();
     if (data['bg_monitor_enabled'] is bool) {
       await prefs.setBool(_kBgMonitorEnabledKey, data['bg_monitor_enabled'] as bool);
@@ -1669,6 +1666,13 @@ class TechnicalAlertService {
             .toList(),
       );
     }
+  }
+
+  /// Pulls synced Stock Groups, Alerts & History from the Central Server / Supabase cloud.
+  Future<bool> pullFromCentralServer({AngelOneService? angelOne}) async {
+    final data = await CentralServerClient.instance.pullState();
+    if (data == null) return false;
+    await applyPulledCloudState(data);
     return true;
   }
 

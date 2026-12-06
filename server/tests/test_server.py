@@ -314,4 +314,118 @@ def test_format_alert_message_up_down_and_custom_config() -> None:
             "show_daily_ema": False,
         },
     )
-    assert custom_msg == "RSI 5M > 60.0 & EMA 5M > 124.5 Up || D-Up: 4.2% & D-RSI: 45.00"
+    assert (
+        custom_msg
+        == "RSI 5M > 60.0 & EMA 5M > 124.5 Up || D-Up: 4.2% & D-RSI: 45.00"
+    )
+
+
+class _FakeAuthClient:
+    async def sign_up(self, *, email: str, password: str, display_name: str = ""):
+        return {
+            "access_token": "tok_u1",
+            "refresh_token": "ref_u1",
+            "expires_in": 3600,
+            "user": {"id": "u1", "email": email, "display_name": display_name or "Trader"},
+        }
+
+    async def sign_in(self, *, email: str, password: str):
+        return {
+            "access_token": "tok_u1",
+            "refresh_token": "ref_u1",
+            "expires_in": 3600,
+            "user": {"id": "u1", "email": email, "display_name": "Trader"},
+        }
+
+    async def refresh_session(self, refresh_token: str):
+        return {
+            "access_token": "tok_u1_new",
+            "refresh_token": "ref_u1_new",
+            "expires_in": 3600,
+            "user": {"id": "u1", "email": "u1@test.com", "display_name": "Trader"},
+        }
+
+    async def verify_token(self, access_token: str):
+        tok = access_token.replace("Bearer ", "").strip()
+        if tok == "tok_u1":
+            return {"id": "u1", "email": "u1@test.com", "display_name": "Trader"}
+        return None
+
+
+def test_user_auth_isolation_multi_fcm_and_backup_snapshot(tmp_path: Path) -> None:
+    settings = ServerSettings(
+        host="127.0.0.1",
+        port=8000,
+        alert_poll_seconds=60,
+        zero_fake_guard_default=False,
+        market_hours_only_default=False,
+        angel_api_key="",
+        angel_client_id="",
+        angel_password="",
+        angel_totp_secret="",
+        finnhub_api_key="",
+        supabase_url="",
+        supabase_service_key="",
+        firebase_service_account_json="",
+    )
+    storage = ServerStorage(settings, store_path=tmp_path / "auth_state.json")
+    app = create_app(
+        custom_settings=settings,
+        custom_storage=storage,
+        custom_auth=_FakeAuthClient(),  # type: ignore[arg-type]
+        start_workers=False,
+    )
+
+    with TestClient(app) as client:
+        s = client.post("/api/v1/auth/signup", json={"email": "u1@test.com", "password": "secret123", "display_name": "Chandra"})
+        assert s.status_code == 200
+        assert s.json()["user"]["id"] == "u1"
+
+        # Unauthenticated access to user_u1 is rejected (401)
+        unauth = client.get("/api/v1/sync/user_u1")
+        assert unauth.status_code == 401
+
+        # Cross-user access is forbidden (403)
+        other = client.get("/api/v1/sync/user_u2", headers={"Authorization": "Bearer tok_u1"})
+        assert other.status_code == 403
+
+        # Sync full portfolio & demo trading snapshot as u1
+        sync = client.post(
+            "/api/v1/sync",
+            headers={"Authorization": "Bearer tok_u1"},
+            json={
+                "device_id": "user_u1",
+                "fcm_token": "phone_a_tok",
+                "backup_snapshot": {
+                    "accounts": [{"id": 1, "name": "NKM"}],
+                    "demo_trading": {"available_cash": 950000.0, "open_positions": [{"symbol": "SBIN"}]},
+                },
+            },
+        )
+        assert sync.status_code == 200
+
+        # Second phone logs into same u1 account & registers second FCM token
+        fcm2 = client.post(
+            "/api/v1/fcm-token",
+            headers={"Authorization": "Bearer tok_u1"},
+            json={"device_id": "user_u1", "fcm_token": "phone_b_tok"},
+        )
+        assert fcm2.status_code == 200
+        assert fcm2.json()["devices_linked"] == 2
+
+        # Pull restores backup snapshot cleanly on second phone
+        pull = client.get("/api/v1/sync/user_u1", headers={"Authorization": "Bearer tok_u1"})
+        assert pull.status_code == 200
+        assert pull.json()["backup_snapshot"]["accounts"][0]["name"] == "NKM"
+        assert pull.json()["backup_snapshot"]["demo_trading"]["open_positions"][0]["symbol"] == "SBIN"
+
+        # Logging out Phone A removes only phone_a_tok, preserving phone_b_tok
+        lo = client.post(
+            "/api/v1/auth/logout",
+            headers={"Authorization": "Bearer tok_u1"},
+            json={"device_id": "user_u1", "fcm_token": "phone_a_tok"},
+        )
+        assert lo.status_code == 200
+        push_info = client.post("/api/v1/alerts/test-push", params={"device_id": "user_u1"}, headers={"Authorization": "Bearer tok_u1"})
+        assert push_info.status_code == 200
+        assert push_info.json()["devices_notified"] == 1

@@ -7,13 +7,21 @@ from contextlib import asynccontextmanager
 import logging
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from .alert_engine import CentralAlertEngine, format_alert_message, format_alert_title
+from .auth import AuthError, SupabaseAuthClient
 from .config import ServerSettings, load_settings
 from .feeds.market_hub import CentralMarketHub
-from .models import RegisterFcmTokenRequest, SyncDeviceRequest
+from .models import (
+    AuthLoginRequest,
+    AuthRefreshRequest,
+    AuthSignupRequest,
+    RegisterFcmTokenRequest,
+    RemoveFcmTokenRequest,
+    SyncDeviceRequest,
+)
 from .push_fcm import FcmPushSender
 from .storage import ServerStorage
 
@@ -50,12 +58,14 @@ class WsConnectionManager:
 def create_app(
     custom_settings: Optional[ServerSettings] = None,
     custom_storage: Optional[ServerStorage] = None,
+    custom_auth: Optional[SupabaseAuthClient] = None,
     start_workers: bool = True,
 ) -> FastAPI:
     settings = custom_settings or load_settings()
     ws_manager = WsConnectionManager()
     storage = custom_storage or ServerStorage(settings)
     fcm = FcmPushSender(settings)
+    auth_client = custom_auth or SupabaseAuthClient(settings)
 
     hub = CentralMarketHub(settings)
     engine = CentralAlertEngine(
@@ -128,6 +138,65 @@ def create_app(
     app.state.storage = storage
     app.state.engine = engine
     app.state.fcm = fcm
+    app.state.auth = auth_client
+
+    async def _require_owner(target_id: Optional[str], authorization: Optional[str]) -> Optional[dict[str, Any]]:
+        clean_id = (target_id or "").strip()
+        if not clean_id.startswith("user_"):
+            return None
+        if not authorization:
+            raise HTTPException(status_code=401, detail="Authentication required for this account.")
+        user = await auth_client.verify_token(authorization)
+        if not user:
+            raise HTTPException(status_code=401, detail="Invalid or expired session. Please sign in again.")
+        expected_id = f"user_{user['id']}"
+        if clean_id != expected_id:
+            raise HTTPException(status_code=403, detail="Access denied for another user's cloud data.")
+        return user
+
+    @app.post("/api/v1/auth/signup")
+    async def auth_signup(req: AuthSignupRequest) -> dict[str, Any]:
+        try:
+            return await auth_client.sign_up(
+                email=req.email,
+                password=req.password,
+                display_name=req.display_name,
+            )
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    @app.post("/api/v1/auth/login")
+    async def auth_login(req: AuthLoginRequest) -> dict[str, Any]:
+        try:
+            return await auth_client.sign_in(email=req.email, password=req.password)
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    @app.post("/api/v1/auth/refresh")
+    async def auth_refresh(req: AuthRefreshRequest) -> dict[str, Any]:
+        try:
+            return await auth_client.refresh_session(req.refresh_token)
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    @app.get("/api/v1/auth/me")
+    async def auth_me(authorization: Optional[str] = Header(default=None)) -> dict[str, Any]:
+        if not authorization:
+            raise HTTPException(status_code=401, detail="Missing Authorization token.")
+        user = await auth_client.verify_token(authorization)
+        if not user:
+            raise HTTPException(status_code=401, detail="Invalid or expired session.")
+        return {"user": user}
+
+    @app.post("/api/v1/auth/logout")
+    async def auth_logout(
+        req: RemoveFcmTokenRequest,
+        authorization: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        await _require_owner(req.device_id, authorization)
+        if req.fcm_token.strip():
+            await storage.clear_fcm_token(req.device_id, dead_token=req.fcm_token.strip())
+        return {"ok": True}
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -191,17 +260,26 @@ def create_app(
         }
 
     @app.post("/api/v1/fcm-token")
-    async def register_fcm_token(req: RegisterFcmTokenRequest) -> dict[str, Any]:
+    async def register_fcm_token(
+        req: RegisterFcmTokenRequest,
+        authorization: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        await _require_owner(req.device_id, authorization)
         record = await storage.update_fcm_token(req.device_id, req.fcm_token)
         return {
             "ok": True,
             "device_id": record["device_id"],
             "has_fcm_token": bool(record.get("fcm_token")),
+            "devices_linked": len(record.get("fcm_tokens") or ([record["fcm_token"]] if record.get("fcm_token") else [])),
             "updated_at": record["updated_at"],
         }
 
     @app.post("/api/v1/sync")
-    async def sync_device(req: SyncDeviceRequest) -> dict[str, Any]:
+    async def sync_device(
+        req: SyncDeviceRequest,
+        authorization: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        await _require_owner(req.device_id, authorization)
         payload = req.model_dump()
         if req.angel_config and req.angel_config.is_enabled and not hub.india.has_credentials:
             # Optional dynamic session bootstrap when testing from local client
@@ -240,7 +318,11 @@ def create_app(
         }
 
     @app.get("/api/v1/sync/{device_id}")
-    async def pull_device(device_id: str) -> dict[str, Any]:
+    async def pull_device(
+        device_id: str,
+        authorization: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        await _require_owner(device_id, authorization)
         dev = await storage.get_device(device_id)
         if dev is None:
             raise HTTPException(status_code=404, detail="Device not synced yet")
@@ -259,28 +341,43 @@ def create_app(
         }
 
     @app.get("/api/v1/history/{device_id}")
-    async def get_history(device_id: str, limit: int = Query(default=100, ge=1, le=200)) -> dict[str, Any]:
+    async def get_history(
+        device_id: str,
+        limit: int = Query(default=100, ge=1, le=200),
+        authorization: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        await _require_owner(device_id, authorization)
         hist = await storage.get_history(device_id, limit=limit)
         return {"device_id": device_id, "history": hist}
 
     @app.post("/api/v1/alerts/check-now")
-    async def check_alerts_now(device_id: Optional[str] = Query(default=None)) -> dict[str, Any]:
+    async def check_alerts_now(
+        device_id: Optional[str] = Query(default=None),
+        authorization: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        if device_id:
+            await _require_owner(device_id, authorization)
         fired = await engine.evaluate_all_devices(device_id_filter=device_id)
         return {"triggered_count": len(fired), "triggered": fired}
 
     @app.post("/api/v1/alerts/test-push")
-    async def send_test_push(device_id: Optional[str] = Query(default=None)) -> dict[str, Any]:
+    async def send_test_push(
+        device_id: Optional[str] = Query(default=None),
+        authorization: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        if device_id:
+            await _require_owner(device_id, authorization)
         devices = await storage.list_devices()
         target = None
         if device_id:
             target = next((d for d in devices if d.get("device_id") == device_id), None)
-        if target is None and devices:
+        if target is None and not device_id and devices:
             target = next((d for d in devices if d.get("fcm_token")), devices[0])
         if target is None:
-            raise HTTPException(status_code=404, detail="No synced device found. Tap Push Sync first.")
+            raise HTTPException(status_code=404, detail="No synced device found. Tap Sync first.")
 
         dev_id = str(target["device_id"])
-        fcm_token = target.get("fcm_token")
+        toks = list(dict.fromkeys([t for t in [target.get("fcm_token"), *(target.get("fcm_tokens") or [])] if t]))
         fmt = target.get("alert_format")
         title = format_alert_title(symbol="XRPUSDT", latest_price=0.7843, alert_format=fmt)
         body = format_alert_message(
@@ -302,25 +399,43 @@ def create_app(
             "source": "Progress View",
         }
         await ws_manager.send_alert(dev_id, log_obj)
-        fcm_sent = await fcm.send_alert_push(
-            fcm_token,
-            title=title,
-            body=body,
-            symbol="XRPUSDT",
-            exchange="CRYPTO",
-            timeframe="m1",
-        )
+        fcm_sent = False
+        if toks:
+            res_list = await asyncio.gather(
+                *(
+                    fcm.send_alert_push(
+                        tok,
+                        title=title,
+                        body=body,
+                        symbol="XRPUSDT",
+                        exchange="CRYPTO",
+                        timeframe="m1",
+                    )
+                    for tok in toks
+                )
+            )
+            fcm_sent = any(res_list)
         return {
             "ok": True,
             "device_id": dev_id,
             "ws_sent": True,
             "fcm_configured": fcm.configured,
-            "has_fcm_token": bool(fcm_token),
+            "has_fcm_token": bool(toks),
+            "devices_notified": len(toks),
             "fcm_push_sent": fcm_sent,
         }
 
     @app.websocket("/ws/stream")
-    async def ws_stream(ws: WebSocket, device_id: Optional[str] = Query(default=None)) -> None:
+    async def ws_stream(
+        ws: WebSocket,
+        device_id: Optional[str] = Query(default=None),
+        token: Optional[str] = Query(default=None),
+    ) -> None:
+        if device_id and device_id.strip().startswith("user_"):
+            user = await auth_client.verify_token(token or "")
+            if not user or f"user_{user['id']}" != device_id.strip():
+                await ws.close(code=4401)
+                return
         await ws_manager.connect(ws, device_id)
         try:
             await ws.send_json({"type": "connected", "feeds": hub.status_summary()})

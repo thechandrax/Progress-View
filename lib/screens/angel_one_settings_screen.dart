@@ -5,6 +5,7 @@ import '../core/sync/central_server_client.dart';
 import '../core/sync/fcm_push_service.dart';
 import '../data/services/angel_one_service.dart';
 import '../providers/portfolio_providers.dart';
+import 'cloud_account_screen.dart';
 
 class AngelOneSettingsScreen extends ConsumerStatefulWidget {
   const AngelOneSettingsScreen({super.key});
@@ -137,9 +138,11 @@ class _AngelOneSettingsScreenState extends ConsumerState<AngelOneSettingsScreen>
       await FcmPushService.instance.refreshToken();
     }
     setState(() => _isPushingSync = true);
-    final ok = await ref.read(technicalAlertServiceProvider).syncToCentralServer(
-          angelOne: ref.read(priceServiceProvider).angelOne,
-        );
+    final ok = CentralServerClient.instance.isLoggedIn
+        ? await ref.read(cloudBackupServiceProvider).syncFullSnapshotToCloud()
+        : await ref.read(technicalAlertServiceProvider).syncToCentralServer(
+              angelOne: ref.read(priceServiceProvider).angelOne,
+            );
     if (mounted) {
       setState(() => _isPushingSync = false);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -608,6 +611,49 @@ class _AngelOneSettingsScreenState extends ConsumerState<AngelOneSettingsScreen>
                             },
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 10),
+                      Consumer(
+                        builder: (context, ref, _) {
+                          final authUser = ref.watch(cloudAuthUserProvider).valueOrNull;
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => const CloudAccountScreen()),
+                            ),
+                            child: Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: authUser != null ? const Color(0xFF0D9488) : const Color(0xFFC7D2FE),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    authUser != null ? Icons.verified_user_rounded : Icons.login_rounded,
+                                    size: 16,
+                                    color: authUser != null ? const Color(0xFF0D9488) : const Color(0xFF4F46E5),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      authUser != null
+                                          ? 'Signed in: ${authUser.displayName} (${authUser.email})'
+                                          : 'Sign In / Create Cloud Account (Sync Across Phones)',
+                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                    ),
+                                  ),
+                                  const Icon(Icons.chevron_right_rounded, size: 18, color: Color(0xFF64748B)),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
                       ),
                       const SizedBox(height: 10),
                       TextField(

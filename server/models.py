@@ -34,6 +34,26 @@ class RegisterFcmTokenRequest(BaseModel):
     fcm_token: str
 
 
+class RemoveFcmTokenRequest(BaseModel):
+    device_id: str
+    fcm_token: str = ""
+
+
+class AuthSignupRequest(BaseModel):
+    email: str
+    password: str
+    display_name: str = ""
+
+
+class AuthLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class AuthRefreshRequest(BaseModel):
+    refresh_token: str
+
+
 class QuoteOut(BaseModel):
     symbol: str
     ltp: float

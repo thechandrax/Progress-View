@@ -6,6 +6,7 @@ import '../core/news/indian_news_service.dart';
 import '../core/notifications/alert_notification_service.dart';
 import '../core/notifications/technical_alert_service.dart';
 import '../core/security/biometric_service.dart';
+import '../core/sync/central_server_client.dart';
 import '../core/sync/cloud_backup_service.dart';
 import '../data/app_db.dart';
 import '../data/portfolio_repository.dart';
@@ -40,6 +41,11 @@ final cloudBackupServiceProvider = Provider<CloudBackupService>((ref) {
 
 final googleUserProvider = FutureProvider<GoogleUserProfile?>((ref) async {
   return ref.watch(cloudBackupServiceProvider).getGoogleUser();
+});
+
+final cloudAuthUserProvider = FutureProvider<CloudAuthSession?>((ref) async {
+  await CentralServerClient.instance.ensureLoaded();
+  return CentralServerClient.instance.currentUser;
 });
 
 final lastSyncTimeProvider = FutureProvider<DateTime?>((ref) async {

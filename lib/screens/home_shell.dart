@@ -159,6 +159,9 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
       try {
         final syncService = ref.read(cloudBackupServiceProvider);
         await syncService.saveBackupToFile();
+        if (CentralServerClient.instance.isLoggedIn) {
+          await syncService.syncFullSnapshotToCloud();
+        }
         if (mounted) ref.invalidate(lastSyncTimeProvider);
         debugPrint('Progress Plus: 1-hour interval auto-backup saved successfully.');
       } catch (e) {
@@ -240,6 +243,8 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
       if (mounted) {
         ref.invalidate(technicalAlertsProvider);
         ref.invalidate(technicalAlertHistoryProvider);
+        ref.invalidate(alertDisplayConfigProvider);
+        ref.invalidate(cloudAuthUserProvider);
       }
     } catch (_) {}
   }

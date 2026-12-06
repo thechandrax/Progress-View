@@ -32,6 +32,64 @@ class CentralServerHealth {
   });
 }
 
+class CloudAuthSession {
+  final String userId;
+  final String email;
+  final String displayName;
+  final String accessToken;
+  final String refreshToken;
+
+  const CloudAuthSession({
+    required this.userId,
+    required this.email,
+    required this.displayName,
+    required this.accessToken,
+    required this.refreshToken,
+  });
+
+  CloudAuthSession copyWith({
+    String? displayName,
+    String? accessToken,
+    String? refreshToken,
+  }) {
+    return CloudAuthSession(
+      userId: userId,
+      email: email,
+      displayName: displayName ?? this.displayName,
+      accessToken: accessToken ?? this.accessToken,
+      refreshToken: refreshToken ?? this.refreshToken,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'user_id': userId,
+        'email': email,
+        'display_name': displayName,
+        'access_token': accessToken,
+        'refresh_token': refreshToken,
+      };
+
+  factory CloudAuthSession.fromMap(Map<String, dynamic> m) => CloudAuthSession(
+        userId: m['user_id']?.toString() ?? m['id']?.toString() ?? '',
+        email: m['email']?.toString() ?? '',
+        displayName: m['display_name']?.toString() ?? 'Investor',
+        accessToken: m['access_token']?.toString() ?? '',
+        refreshToken: m['refresh_token']?.toString() ?? '',
+      );
+}
+
+class CloudAuthResult {
+  final bool success;
+  final String message;
+  final CloudAuthSession? session;
+
+  const CloudAuthResult({
+    required this.success,
+    required this.message,
+    this.session,
+  });
+}
+
 /// Optional Central FastAPI Server connector for shared live feeds, cloud sync, & server push alerts.
 class CentralServerClient {
   CentralServerClient._();
@@ -43,14 +101,15 @@ class CentralServerClient {
   static const String _kUrlKey = 'progress_plus_central_server_url_v1';
   static const String _kDeviceIdKey = 'progress_plus_central_device_id_v1';
   static const String _kFcmTokenKey = 'progress_plus_fcm_token_v1';
+  static const String _kAuthSessionKey = 'progress_plus_supabase_auth_session_v1';
 
   static const MethodChannel _systemChannel =
       MethodChannel('com.example.stock_tracker/system_notifications');
 
   final Dio _dio = Dio(
     BaseOptions(
-      connectTimeout: const Duration(seconds: 4),
-      receiveTimeout: const Duration(seconds: 6),
+      connectTimeout: const Duration(seconds: 6),
+      receiveTimeout: const Duration(seconds: 12),
     ),
   );
 
@@ -59,6 +118,7 @@ class CentralServerClient {
   String _serverUrl = '';
   String _deviceId = '';
   String _fcmToken = '';
+  CloudAuthSession? _authSession;
   WebSocket? _ws;
   Timer? _wsReconnectTimer;
   final StreamController<Map<String, dynamic>> _triggeredStream =
@@ -66,8 +126,15 @@ class CentralServerClient {
 
   bool get isEnabled => _enabled && _serverUrl.isNotEmpty;
   String get serverUrl => _serverUrl;
-  String get deviceId => _deviceId;
+  String get deviceId => syncOwnerId;
+  String get rawDeviceId => _deviceId;
   String get fcmToken => _fcmToken;
+  bool get isLoggedIn =>
+      _authSession != null &&
+      _authSession!.userId.isNotEmpty &&
+      _authSession!.accessToken.isNotEmpty;
+  CloudAuthSession? get currentUser => isLoggedIn ? _authSession : null;
+  String get syncOwnerId => isLoggedIn ? 'user_${_authSession!.userId}' : _deviceId;
   bool get isWsConnected => _ws != null;
   Stream<Map<String, dynamic>> get triggeredAlertsStream => _triggeredStream.stream;
 
@@ -78,6 +145,18 @@ class CentralServerClient {
     final savedUrl = _normalizeUrl(prefs.getString(_kUrlKey) ?? '');
     _serverUrl = savedUrl.isNotEmpty ? savedUrl : defaultServerUrl;
     _fcmToken = prefs.getString(_kFcmTokenKey) ?? '';
+    final rawAuth = prefs.getString(_kAuthSessionKey);
+    if (rawAuth != null && rawAuth.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawAuth);
+        if (decoded is Map) {
+          final parsed = CloudAuthSession.fromMap(Map<String, dynamic>.from(decoded));
+          if (parsed.userId.isNotEmpty && parsed.accessToken.isNotEmpty) {
+            _authSession = parsed;
+          }
+        }
+      } catch (_) {}
+    }
     var dev = prefs.getString(_kDeviceIdKey) ?? '';
     if (dev.isEmpty) {
       final rnd = Random().nextInt(999999).toString().padLeft(6, '0');
@@ -146,14 +225,176 @@ class CentralServerClient {
     return true;
   }
 
+  Options _authOptions() {
+    if (!isLoggedIn) return Options();
+    return Options(headers: {'Authorization': 'Bearer ${_authSession!.accessToken}'});
+  }
+
+  String _extractDioError(Object e, String fallback) {
+    if (e is DioException) {
+      final data = e.response?.data;
+      if (data is Map && data['detail'] != null) {
+        return data['detail'].toString();
+      }
+      if (e.message != null && e.message!.isNotEmpty) {
+        return e.message!;
+      }
+    }
+    return fallback;
+  }
+
+  Future<void> _saveAuthSession(CloudAuthSession? session) async {
+    _authSession = session;
+    final prefs = await SharedPreferences.getInstance();
+    if (session == null) {
+      await prefs.remove(_kAuthSessionKey);
+    } else {
+      await prefs.setString(_kAuthSessionKey, jsonEncode(session.toMap()));
+    }
+  }
+
+  CloudAuthSession? _parseAuthResponse(dynamic raw) {
+    if (raw is! Map) return null;
+    final userMap = raw['user'] is Map ? Map<String, dynamic>.from(raw['user'] as Map) : const <String, dynamic>{};
+    final uid = userMap['id']?.toString() ?? '';
+    final tok = raw['access_token']?.toString() ?? '';
+    if (uid.isEmpty || tok.isEmpty) return null;
+    return CloudAuthSession(
+      userId: uid,
+      email: userMap['email']?.toString() ?? '',
+      displayName: userMap['display_name']?.toString() ?? 'Investor',
+      accessToken: tok,
+      refreshToken: raw['refresh_token']?.toString() ?? '',
+    );
+  }
+
+  Future<CloudAuthResult> signUp({
+    required String email,
+    required String password,
+    required String displayName,
+  }) async {
+    await ensureLoaded();
+    if (_serverUrl.isEmpty) _serverUrl = defaultServerUrl;
+    try {
+      final res = await _dio.post(
+        '$_serverUrl/api/v1/auth/signup',
+        data: {
+          'email': email.trim(),
+          'password': password,
+          'display_name': displayName.trim(),
+        },
+      );
+      final sess = _parseAuthResponse(res.data);
+      if (sess == null) {
+        return const CloudAuthResult(success: false, message: 'Invalid server auth response.');
+      }
+      await _saveAuthSession(sess);
+      if (!_enabled) {
+        await saveSettings(enabled: true, url: _serverUrl);
+      } else if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+        await disconnectAlertStream();
+        unawaited(connectAlertStream());
+      }
+      if (_fcmToken.isNotEmpty) {
+        unawaited(_pushFcmTokenOnly());
+      }
+      return CloudAuthResult(success: true, message: 'Account created & signed in!', session: sess);
+    } catch (e) {
+      return CloudAuthResult(success: false, message: _extractDioError(e, 'Could not create account.'));
+    }
+  }
+
+  Future<CloudAuthResult> signIn({
+    required String email,
+    required String password,
+  }) async {
+    await ensureLoaded();
+    if (_serverUrl.isEmpty) _serverUrl = defaultServerUrl;
+    try {
+      final res = await _dio.post(
+        '$_serverUrl/api/v1/auth/login',
+        data: {
+          'email': email.trim(),
+          'password': password,
+        },
+      );
+      final sess = _parseAuthResponse(res.data);
+      if (sess == null) {
+        return const CloudAuthResult(success: false, message: 'Invalid login response.');
+      }
+      await _saveAuthSession(sess);
+      if (!_enabled) {
+        await saveSettings(enabled: true, url: _serverUrl);
+      } else if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+        await disconnectAlertStream();
+        unawaited(connectAlertStream());
+      }
+      if (_fcmToken.isNotEmpty) {
+        unawaited(_pushFcmTokenOnly());
+      }
+      return CloudAuthResult(success: true, message: 'Signed in cleanly!', session: sess);
+    } catch (e) {
+      return CloudAuthResult(success: false, message: _extractDioError(e, 'Invalid email or password.'));
+    }
+  }
+
+  Future<bool> refreshAuthIfNeeded() async {
+    if (!isLoggedIn || _authSession!.refreshToken.isEmpty || _serverUrl.isEmpty) return false;
+    try {
+      final res = await _dio.post(
+        '$_serverUrl/api/v1/auth/refresh',
+        data: {'refresh_token': _authSession!.refreshToken},
+      );
+      final sess = _parseAuthResponse(res.data);
+      if (sess != null) {
+        await _saveAuthSession(sess);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  Future<void> signOut() async {
+    await ensureLoaded();
+    final oldOwner = syncOwnerId;
+    final oldOpts = _authOptions();
+    if (isLoggedIn && _serverUrl.isNotEmpty && _fcmToken.isNotEmpty) {
+      try {
+        await _dio.post(
+          '$_serverUrl/api/v1/auth/logout',
+          data: {'device_id': oldOwner, 'fcm_token': _fcmToken},
+          options: oldOpts,
+        );
+      } catch (_) {}
+    }
+    await _saveAuthSession(null);
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      await disconnectAlertStream();
+      if (isEnabled) unawaited(connectAlertStream());
+    }
+  }
+
   Future<bool> _pushFcmTokenOnly() async {
     if (!isEnabled || _fcmToken.isEmpty) return false;
     try {
       final res = await _dio.post(
         '$_serverUrl/api/v1/fcm-token',
-        data: {'device_id': _deviceId, 'fcm_token': _fcmToken},
+        data: {'device_id': syncOwnerId, 'fcm_token': _fcmToken},
+        options: _authOptions(),
       );
       return res.statusCode == 200;
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && await refreshAuthIfNeeded()) {
+        try {
+          final retry = await _dio.post(
+            '$_serverUrl/api/v1/fcm-token',
+            data: {'device_id': syncOwnerId, 'fcm_token': _fcmToken},
+            options: _authOptions(),
+          );
+          return retry.statusCode == 200;
+        } catch (_) {}
+      }
+      return false;
     } catch (_) {
       return false;
     }
@@ -316,11 +557,11 @@ class CentralServerClient {
   }) async {
     await ensureLoaded();
     if (!isEnabled) return false;
-    try {
+    Future<bool> sendOnce() async {
       final res = await _dio.post(
         '$_serverUrl/api/v1/sync',
         data: {
-          'device_id': _deviceId,
+          'device_id': syncOwnerId,
           if (_fcmToken.isNotEmpty) 'fcm_token': _fcmToken,
           'bg_monitor_enabled': bgMonitorEnabled,
           'market_hours_only': marketHoursOnly,
@@ -338,8 +579,20 @@ class CentralServerClient {
           'groups': groups.map((g) => g.toMap()).toList(),
           'backup_snapshot': ?backupSnapshot,
         },
+        options: _authOptions(),
       );
       return res.statusCode == 200;
+    }
+
+    try {
+      return await sendOnce();
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && await refreshAuthIfNeeded()) {
+        try {
+          return await sendOnce();
+        } catch (_) {}
+      }
+      return false;
     } catch (_) {
       return false;
     }
@@ -349,9 +602,18 @@ class CentralServerClient {
     await ensureLoaded();
     if (!isEnabled) return null;
     try {
-      final res = await _dio.get('$_serverUrl/api/v1/sync/$_deviceId');
+      final res = await _dio.get('$_serverUrl/api/v1/sync/$syncOwnerId', options: _authOptions());
       if (res.statusCode == 200 && res.data is Map) {
         return Map<String, dynamic>.from(res.data as Map);
+      }
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && await refreshAuthIfNeeded()) {
+        try {
+          final retry = await _dio.get('$_serverUrl/api/v1/sync/$syncOwnerId', options: _authOptions());
+          if (retry.statusCode == 200 && retry.data is Map) {
+            return Map<String, dynamic>.from(retry.data as Map);
+          }
+        } catch (_) {}
       }
     } catch (_) {}
     return null;
@@ -362,14 +624,31 @@ class CentralServerClient {
     if (!isEnabled) return [];
     try {
       final res = await _dio.get(
-        '$_serverUrl/api/v1/history/$_deviceId',
+        '$_serverUrl/api/v1/history/$syncOwnerId',
         queryParameters: {'limit': limit},
+        options: _authOptions(),
       );
       if (res.statusCode == 200 && res.data is Map) {
         final raw = (res.data as Map)['history'];
         if (raw is List) {
           return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         }
+      }
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && await refreshAuthIfNeeded()) {
+        try {
+          final retry = await _dio.get(
+            '$_serverUrl/api/v1/history/$syncOwnerId',
+            queryParameters: {'limit': limit},
+            options: _authOptions(),
+          );
+          if (retry.statusCode == 200 && retry.data is Map) {
+            final raw = (retry.data as Map)['history'];
+            if (raw is List) {
+              return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+            }
+          }
+        } catch (_) {}
       }
     } catch (_) {}
     return [];
@@ -384,14 +663,15 @@ class CentralServerClient {
     try {
       final res = await _dio.post(
         '$base/api/v1/alerts/test-push',
-        queryParameters: {'device_id': _deviceId},
+        queryParameters: {'device_id': syncOwnerId},
+        options: _authOptions(),
       );
       if (res.statusCode == 200 && res.data is Map) {
         return Map<String, dynamic>.from(res.data as Map);
       }
       return {'ok': false, 'error': 'HTTP ${res.statusCode}'};
     } catch (e) {
-      return {'ok': false, 'error': e.toString()};
+      return {'ok': false, 'error': _extractDioError(e, e.toString())};
     }
   }
 
@@ -401,7 +681,10 @@ class CentralServerClient {
       final wsBase = _serverUrl
           .replaceFirst('https://', 'wss://')
           .replaceFirst('http://', 'ws://');
-      final uri = Uri.parse('$wsBase/ws/stream?device_id=${Uri.encodeComponent(_deviceId)}');
+      final tokenParam = isLoggedIn
+          ? '&token=${Uri.encodeComponent(_authSession!.accessToken)}'
+          : '';
+      final uri = Uri.parse('$wsBase/ws/stream?device_id=${Uri.encodeComponent(syncOwnerId)}$tokenParam');
       final ws = await WebSocket.connect(uri.toString());
       _ws = ws;
       ws.listen(

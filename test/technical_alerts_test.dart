@@ -13,6 +13,7 @@ import 'package:stock_tracker/models/holding_summary.dart';
 import 'package:stock_tracker/models/quote.dart';
 import 'package:stock_tracker/models/technical_alert.dart';
 import 'package:stock_tracker/screens/alerts_screen.dart';
+import 'package:stock_tracker/screens/cloud_account_screen.dart';
 import 'package:stock_tracker/screens/screener_screen.dart';
 import 'package:stock_tracker/screens/stock_chart_screen.dart';
 import 'package:stock_tracker/screens/trade_journal_screen.dart';
@@ -1386,5 +1387,26 @@ void main() {
     expect(find.text('100'), findsOneWidget);
     expect(find.text('50'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('CloudAccountScreen renders Sign In / Create Account tabs and validates fields', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: CloudAccountScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cloud Account & Sync'), findsOneWidget);
+    expect(find.text('Personal Cloud Account'), findsOneWidget);
+    expect(find.text('Sign In'), findsOneWidget);
+    expect(find.text('Create Account'), findsOneWidget);
+    expect(find.text('Sign In & Sync Cloud'), findsOneWidget);
+
+    await tester.tap(find.text('Create Account'));
+    await tester.pump();
+    expect(find.text('Full Name'), findsOneWidget);
+    expect(find.text('Create Account & Save to Cloud'), findsOneWidget);
+    expect(find.text('What Saves Automatically in Supabase Cloud'), findsOneWidget);
   });
 }

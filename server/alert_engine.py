@@ -651,7 +651,11 @@ class CentralAlertEngine:
         market_hours_only = bool(dev.get("market_hours_only", True))
         zero_fake = bool(dev.get("zero_fake_guard_enabled", True))
         alert_format = dev.get("alert_format")
-        fcm_token = dev.get("fcm_token")
+        tokens: list[str] = []
+        for raw_t in [dev.get("fcm_token"), *(dev.get("fcm_tokens") or [])]:
+            ts = str(raw_t or "").strip()
+            if ts and ts not in tokens:
+                tokens.append(ts)
         rules = list(dev.get("alerts") or [])
         if not rules:
             return []
@@ -720,7 +724,7 @@ class CentralAlertEngine:
                         alert_format=alert_format,
                     )
                     fired_logs.append(lg)
-                    await self._dispatch_notification(fcm_token, dev_id, lg, ex, str(rule.get("timeframe") or "m1"))
+                    await self._dispatch_notification(tokens, dev_id, lg, ex, str(rule.get("timeframe") or "m1"))
                 updated_rules.append(rule)
             else:
                 grp_tokens = dict(rule.get("group_tokens") or {})
@@ -794,7 +798,7 @@ class CentralAlertEngine:
                         rule["last_triggered_at"] = res["now_iso"]
                         lg = res["log"]
                         fired_logs.append(lg)
-                        await self._dispatch_notification(fcm_token, dev_id, lg, ex, str(rule.get("timeframe") or "m1"))
+                        await self._dispatch_notification(tokens, dev_id, lg, ex, str(rule.get("timeframe") or "m1"))
 
                 rule["group_last_bar_iso"] = grp_bars
                 rule["group_last_values"] = grp_vals
@@ -809,21 +813,31 @@ class CentralAlertEngine:
 
     async def _dispatch_notification(
         self,
-        fcm_token: Optional[str],
+        fcm_tokens: list[str],
         device_id: str,
         log_obj: dict[str, Any],
         exchange: str,
         timeframe: str,
     ) -> None:
-        _sent, unregistered = await self.fcm.send_alert_push_detailed(
-            fcm_token,
-            title=str(log_obj.get("title") or "Stock Alert"),
-            body=str(log_obj.get("message") or ""),
-            symbol=str(log_obj.get("symbol") or ""),
-            exchange=exchange,
-            timeframe=timeframe,
-        )
-        if unregistered:
-            await self.storage.clear_fcm_token(device_id)
+        title = str(log_obj.get("title") or "Stock Alert")
+        body = str(log_obj.get("message") or "")
+        symbol = str(log_obj.get("symbol") or "")
+        if fcm_tokens:
+            results = await asyncio.gather(
+                *(
+                    self.fcm.send_alert_push_detailed(
+                        tok,
+                        title=title,
+                        body=body,
+                        symbol=symbol,
+                        exchange=exchange,
+                        timeframe=timeframe,
+                    )
+                    for tok in fcm_tokens
+                )
+            )
+            for tok, (_sent, unregistered) in zip(fcm_tokens, results):
+                if unregistered:
+                    await self.storage.clear_fcm_token(device_id, dead_token=tok)
         if self._on_trigger_ws is not None:
             await self._on_trigger_ws(device_id, {**log_obj, "exchange": exchange, "timeframe": timeframe})

@@ -5,7 +5,7 @@ import '../providers/portfolio_providers.dart';
 import '../widgets/stock_holding_card.dart';
 import '../widgets/summary_header_card.dart';
 import 'add_transaction_screen.dart';
-import 'google_backup_screen.dart';
+import 'cloud_account_screen.dart';
 import 'stock_search_screen.dart';
 
 class DashboardScreen extends ConsumerWidget {
@@ -110,48 +110,73 @@ class DashboardScreen extends ConsumerWidget {
             // 3. Reload / Refresh Icon Button
             const _DashboardRefreshButton(),
             const SizedBox(width: 6),
-            // 4. Logo of Sync for Google Account (Drive sync moved to last)
+            // 4. Personal Cloud Auth Account & Auto-Sync button
             Consumer(
               builder: (context, ref, _) {
+                final authUser = ref.watch(cloudAuthUserProvider).valueOrNull;
                 final googleUser = ref.watch(googleUserProvider).valueOrNull;
-                return Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: googleUser != null
-                        ? const Color(0xFF0D9488).withOpacity(0.12)
-                        : const Color(0xFFF1F5F9),
-                    border: Border.all(
-                      color: googleUser != null ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1),
-                      width: 1.2,
+                final displayInitial = authUser != null && authUser.displayName.isNotEmpty
+                    ? authUser.displayName.substring(0, 1).toUpperCase()
+                    : (googleUser != null && googleUser.displayName.isNotEmpty
+                        ? googleUser.displayName.substring(0, 1).toUpperCase()
+                        : null);
+                final isSignedIn = authUser != null;
+
+                return Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: isSignedIn
+                            ? const Color(0xFF0D9488).withValues(alpha: 0.14)
+                            : const Color(0xFFF1F5F9),
+                        border: Border.all(
+                          color: isSignedIn ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1),
+                          width: 1.2,
+                        ),
+                      ),
+                      child: IconButton(
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        icon: displayInitial != null
+                            ? Text(
+                                displayInitial,
+                                style: const TextStyle(
+                                  color: Color(0xFF0D9488),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
+                              )
+                            : const Icon(Icons.cloud_sync_outlined, color: Color(0xFF0D9488), size: 18),
+                        tooltip: isSignedIn
+                            ? 'Cloud Account: ${authUser.email}'
+                            : 'Sign In & Sync Cloud Account',
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const CloudAccountScreen()),
+                          );
+                        },
+                      ),
                     ),
-                  ),
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    icon: googleUser != null
-                        ? Text(
-                            googleUser.displayName.isNotEmpty
-                                ? googleUser.displayName.substring(0, 1).toUpperCase()
-                                : 'G',
-                            style: const TextStyle(
-                              color: Color(0xFF0D9488),
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
-                          )
-                        : const Icon(Icons.cloud_sync_outlined, color: Color(0xFF0D9488), size: 18),
-                    tooltip: googleUser != null
-                        ? 'Google Synced: ${googleUser.email}'
-                        : 'Sync Google Account & Backup',
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const GoogleBackupScreen()),
-                      );
-                    },
-                  ),
+                    if (isSignedIn)
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF10B981),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 1.5),
+                          ),
+                        ),
+                      ),
+                  ],
                 );
               },
             ),
