@@ -448,7 +448,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.text('Premium Alert'), findsOneWidget);
+    expect(find.text('Alert'), findsOneWidget);
+    expect(find.text('Premium Alert'), findsNothing);
+    expect(TechnicalAlertType.combo.displayName, 'Multi Indicator');
     expect(find.text('Angel One 1m Alert Monitor'), findsNothing);
     expect(find.text('Add Alert'), findsOneWidget);
     expect(find.text('Groups (0)'), findsOneWidget);

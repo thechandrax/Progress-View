@@ -944,7 +944,7 @@ Future<void> showCreateTechnicalAlertSheet(
                                 const Icon(Icons.add_alert_rounded, color: Color(0xFF0D9488), size: 22),
                                 const SizedBox(width: 8),
                                 Text(
-                                  isEditing ? 'Edit Technical Alert' : 'Create Custom Alert / Scanner',
+                                  isEditing ? 'Edit Technical Alert' : 'Create Custom Alert',
                                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                                 ),
                               ],
@@ -1015,34 +1015,14 @@ Future<void> showCreateTechnicalAlertSheet(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    const Text(
-                                      'Select Stock Group to Scan',
-                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF3730A3)),
-                                    ),
-                                    TextButton.icon(
-                                      style: TextButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                        minimumSize: Size.zero,
-                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                      ),
-                                      icon: const Icon(Icons.add_circle_outline, size: 15, color: Color(0xFF4F46E5)),
-                                      label: const Text('New Group', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF4F46E5))),
-                                      onPressed: () async {
-                                        final created = await showManageStockGroupSheet(context, ref);
-                                        if (created != null && ctx.mounted) {
-                                          setModalState(() => selectedGroupId = created.id);
-                                        }
-                                      },
-                                    ),
-                                  ],
+                                const Text(
+                                  'Select Stock Group',
+                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF3730A3)),
                                 ),
                                 const SizedBox(height: 6),
                                 if (groups.isEmpty && activeGroup == null)
                                   const Text(
-                                    'No groups created yet. Tap "New Group" above to add 20, 30 or more stocks in one basket.',
+                                    'No groups created yet. Use the group button in the Alerts bar to add stocks.',
                                     style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
                                   )
                                 else ...[
@@ -1072,13 +1052,6 @@ Future<void> showCreateTechnicalAlertSheet(
                                       if (v != null) setModalState(() => selectedGroupId = v);
                                     },
                                   ),
-                                  if (activeGroup != null) ...[
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      'Alerts automatically whenever ANY of these ${activeGroup.symbols.length} stocks matches: ${activeGroup.symbols.take(6).join(', ')}${activeGroup.symbols.length > 6 ? ' +${activeGroup.symbols.length - 6} more' : ''}',
-                                      style: const TextStyle(fontSize: 11, color: Color(0xFF3730A3)),
-                                    ),
-                                  ],
                                 ],
                               ],
                             ),
@@ -2031,9 +2004,7 @@ Future<void> showCreateTechnicalAlertSheet(
                           ),
                           icon: const Icon(Icons.notifications_active_rounded, size: 18),
                           label: Text(
-                            isEditing
-                                ? 'Update Alert'
-                                : (isGroupTarget ? 'Activate Group Scanner Alert' : 'Save & Activate Alert'),
+                            isEditing ? 'Update Alert' : 'Save & Activate Alert',
                             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                           ),
                           onPressed: () async {
@@ -3050,7 +3021,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
             SizedBox(width: 6),
             Expanded(
               child: Text(
-                'Premium Alert',
+                'Alert',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17.5, letterSpacing: -0.3),

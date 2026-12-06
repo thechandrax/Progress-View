@@ -5,7 +5,7 @@ enum TechnicalAlertType {
   price('Only Price'),
   emaPrice('Only EMA'),
   emaCross('EMA Cross'),
-  combo('Combo (Multi)');
+  combo('Multi Indicator');
 
   final String displayName;
   const TechnicalAlertType(this.displayName);
