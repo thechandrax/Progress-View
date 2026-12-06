@@ -2156,14 +2156,16 @@ Future<void> showCustomizeAlertFormatSheet(BuildContext context, WidgetRef ref) 
     builder: (ctx) {
       return StatefulBuilder(
         builder: (context, setModalState) {
+          final upTitle = cfg.formatTitle(symbol: 'XRPUSDT', latestPrice: 0.7843);
           final upPreview = cfg.formatMessage(
-            lead: 'RSI 1M > 55.2',
-            latestPrice: 0.5935,
-            prevDayClose: 0.5542,
-            emaCtx: (isBullish: true, value: 0.5918),
-            dailyRsi: 32.77,
-            emaD1: (isBullish: true, value: 0.6196),
+            lead: 'RSI 1M > 56.9',
+            latestPrice: 0.7843,
+            prevDayClose: 0.7222,
+            emaCtx: (isBullish: true, value: 0.7810),
+            dailyRsi: 27.76,
+            emaD1: (isBullish: false, value: 0.8396),
           );
+          final dnTitle = cfg.formatTitle(symbol: 'DOGEUSDT', latestPrice: 0.0479);
           final dnPreview = cfg.formatMessage(
             lead: 'RSI 1M < 43.0',
             latestPrice: 0.0479,
@@ -2253,18 +2255,18 @@ Future<void> showCustomizeAlertFormatSheet(BuildContext context, WidgetRef ref) 
                           ),
                         ),
                         const SizedBox(height: 6),
-                        const Text(
-                          'Alert on SUIUSDT (Cross Up)',
-                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF15803D)),
+                        Text(
+                          upTitle,
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF15803D)),
                         ),
                         Text(
                           upPreview.isEmpty ? '(Select at least 1 section)' : upPreview,
                           style: const TextStyle(fontSize: 11.5, color: Color(0xFF1E293B), fontWeight: FontWeight.w600),
                         ),
                         const SizedBox(height: 6),
-                        const Text(
-                          'Alert on DOGEUSDT (Cross Down)',
-                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFFB91C1C)),
+                        Text(
+                          dnTitle,
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFFB91C1C)),
                         ),
                         Text(
                           dnPreview.isEmpty ? '(Select at least 1 section)' : dnPreview,
@@ -2275,13 +2277,13 @@ Future<void> showCustomizeAlertFormatSheet(BuildContext context, WidgetRef ref) 
                   ),
                   const SizedBox(height: 8),
                   toggleRow(
-                    'Show Live Price (at ...)',
-                    'Places current LTP at start before ||',
+                    'Show Price in Title (at ...)',
+                    'Shows current LTP inside Alert title (Alert on ... at ...)',
                     cfg.showPrice,
                     (v) => cfg = cfg.copyWith(showPrice: v),
                   ),
                   toggleRow(
-                    'Show Intraday EMA Cross (with EMA ... > Up / < Dn)',
+                    'Show Intraday EMA Cross (& EMA ... > Up / < Dn)',
                     'Compares Fast EMA vs Slow EMA on chosen timeframe',
                     cfg.showEmaContext,
                     (v) => cfg = cfg.copyWith(showEmaContext: v),
@@ -2911,13 +2913,14 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                         itemCount: alerts.length + 1,
                         itemBuilder: (context, index) {
                           if (index == 0) {
+                            final previewTitle = displayCfg.formatTitle(symbol: 'XRPUSDT', latestPrice: 0.7843);
                             final preview = displayCfg.formatMessage(
-                              lead: 'RSI 1M > 55.2',
-                              latestPrice: 0.5935,
-                              prevDayClose: 0.5542,
-                              emaCtx: (isBullish: true, value: 0.5918),
-                              dailyRsi: 32.77,
-                              emaD1: (isBullish: true, value: 0.6196),
+                              lead: 'RSI 1M > 56.9',
+                              latestPrice: 0.7843,
+                              prevDayClose: 0.7222,
+                              emaCtx: (isBullish: true, value: 0.7810),
+                              dailyRsi: 27.76,
+                              emaD1: (isBullish: false, value: 0.8396),
                             );
                             return InkWell(
                               borderRadius: BorderRadius.circular(12),
@@ -2939,7 +2942,9 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            'Custom Format (${displayCfg.emaTimeframe.label.toUpperCase()} EMA ${displayCfg.emaFastPeriod}/${displayCfg.emaSlowPeriod})',
+                                            '$previewTitle (${displayCfg.emaTimeframe.label.toUpperCase()} EMA ${displayCfg.emaFastPeriod}/${displayCfg.emaSlowPeriod})',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
                                               fontSize: 11,
                                               fontWeight: FontWeight.bold,

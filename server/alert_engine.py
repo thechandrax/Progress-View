@@ -151,6 +151,18 @@ def _fmt_ema_side(snap: tuple[bool, float], show_value: bool) -> str:
     return f"{op} {word}"
 
 
+def format_alert_title(
+    *,
+    symbol: str,
+    latest_price: Optional[float],
+    alert_format: Optional[dict[str, Any]] = None,
+) -> str:
+    cfg = normalize_alert_format(alert_format)
+    if cfg["show_price"] and latest_price is not None and latest_price > 0:
+        return f"Alert on {symbol} at {_tv_num(latest_price)}"
+    return f"Alert on {symbol}"
+
+
 def format_alert_message(
     *,
     lead: str,
@@ -165,13 +177,10 @@ def format_alert_message(
     show_val = cfg["show_ema_value"]
     sections: list[str] = []
 
-    if cfg["show_price"] and latest_price is not None and latest_price > 0:
-        sections.append(f"at {_tv_num(latest_price)}")
-
     mid = lead.strip()
     if cfg["show_ema_context"] and ema_ctx is not None:
         tf_up = _TF_LABEL.get(cfg["ema_timeframe"], "3m").upper()
-        mid = f"{mid} with EMA {tf_up} {_fmt_ema_side(ema_ctx, show_val)}"
+        mid = f"{mid} & EMA {tf_up} {_fmt_ema_side(ema_ctx, show_val)}"
     if mid:
         sections.append(mid)
 
@@ -236,9 +245,11 @@ async def _enrich_log_lazy(
     d_rsi = compute_wilder_rsi([b.close for b in d1_bars], 14) if len(d1_bars) >= 22 else None
     fast_p = cfg["ema_fast_period"]
     slow_p = cfg["ema_slow_period"]
+    resolved_price = latest_price if (latest_price is not None and latest_price > 0) else (d1_bars[-1].close if d1_bars else None)
+    log_obj["title"] = format_alert_title(symbol=sym, latest_price=resolved_price, alert_format=cfg)
     log_obj["message"] = format_alert_message(
         lead=lead,
-        latest_price=latest_price,
+        latest_price=resolved_price,
         prev_day_close=prev_c,
         ema_ctx=_ema_cross_snap(ema_bars, fast_p, slow_p),
         daily_rsi=d_rsi[0] if d_rsi else None,
@@ -308,6 +319,8 @@ def evaluate_target(
         else (primary_raw[-1].close if primary_raw else None)
     )
     fmt_cfg = normalize_alert_format(alert_format)
+    alert_title = format_alert_title(symbol=symbol, latest_price=latest_price, alert_format=fmt_cfg)
+    title = alert_title
     ema_bars_all = bars_by_tf.get(fmt_cfg["ema_timeframe"]) or []
     d1_bars_all = bars_by_tf.get("d1") or []
     resolved_prev_close = (

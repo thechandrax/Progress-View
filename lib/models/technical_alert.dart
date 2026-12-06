@@ -738,6 +738,14 @@ class AlertDisplayConfig {
     return '$op $word';
   }
 
+  /// Formats the alert notification title dynamically (e.g. `Alert on XRPUSDT at 0.7843`).
+  String formatTitle({required String symbol, double? latestPrice}) {
+    if (showPrice && latestPrice != null && latestPrice > 0) {
+      return 'Alert on $symbol at ${formatPriceNumber(latestPrice)}';
+    }
+    return 'Alert on $symbol';
+  }
+
   /// Formats an alert notification body dynamically using the user's configured blocks.
   String formatMessage({
     required String lead,
@@ -748,14 +756,11 @@ class AlertDisplayConfig {
     ({bool isBullish, double value})? emaD1,
   }) {
     final sections = <String>[];
-    if (showPrice && latestPrice != null && latestPrice > 0) {
-      sections.add('at ${formatPriceNumber(latestPrice)}');
-    }
 
     var mid = lead.trim();
     if (showEmaContext && emaCtx != null) {
       final tfLabel = emaTimeframe.label.toUpperCase();
-      mid = '$mid with EMA $tfLabel ${_formatEmaSide(emaCtx)}';
+      mid = '$mid & EMA $tfLabel ${_formatEmaSide(emaCtx)}';
     }
     if (mid.isNotEmpty) {
       sections.add(mid);

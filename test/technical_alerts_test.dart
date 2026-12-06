@@ -412,8 +412,8 @@ void main() {
         liveQuote: Quote(symbol: 'BTCUSDT', ltp: 50800.0, prevClose: 50000.0, fetchedAt: DateTime.now()),
       );
       expect(outcome.triggerLog, isNotNull);
-      expect(outcome.triggerLog!.title, 'Alert on BTCUSDT');
-      expect(outcome.triggerLog!.message, 'at 50800.0 || Price 1M > 50500.0 || D-Up: 1.6%');
+      expect(outcome.triggerLog!.title, 'Alert on BTCUSDT at 50800.0');
+      expect(outcome.triggerLog!.message, 'Price 1M > 50500.0 || D-Up: 1.6%');
 
       final usRule = TechnicalAlertRule(
         id: 'us_1',
@@ -1259,17 +1259,20 @@ void main() {
 
   test('AlertDisplayConfig formats Up/Dn cleanly and persists custom preferences', () async {
     const defCfg = AlertDisplayConfig();
+    expect(defCfg.formatTitle(symbol: 'XRPUSDT', latestPrice: 0.7843), 'Alert on XRPUSDT at 0.7843');
+    expect(defCfg.copyWith(showPrice: false).formatTitle(symbol: 'XRPUSDT', latestPrice: 0.7843), 'Alert on XRPUSDT');
+
     final upMsg = defCfg.formatMessage(
-      lead: 'RSI 1M > 55.2',
-      latestPrice: 0.5935,
-      prevDayClose: 0.5542,
-      emaCtx: (isBullish: true, value: 0.5918),
-      dailyRsi: 32.77,
-      emaD1: (isBullish: true, value: 0.6196),
+      lead: 'RSI 1M > 56.9',
+      latestPrice: 0.7843,
+      prevDayClose: 0.7222,
+      emaCtx: (isBullish: true, value: 0.7810),
+      dailyRsi: 27.76,
+      emaD1: (isBullish: false, value: 0.8396),
     );
     expect(
       upMsg,
-      'at 0.5935 || RSI 1M > 55.2 with EMA 3M > Up || D-Up: 7.1% & D-RSI: 32.77 & D-EMA > Up',
+      'RSI 1M > 56.9 & EMA 3M > Up || D-Up: 8.6% & D-RSI: 27.76 & D-EMA < Dn',
     );
 
     final dnMsg = defCfg.formatMessage(
@@ -1282,7 +1285,7 @@ void main() {
     );
     expect(
       dnMsg,
-      'at 0.0479 || RSI 1M < 43.0 with EMA 3M < Dn || D-Dn: 2.2% & D-RSI: 28.40 & D-EMA < Dn',
+      'RSI 1M < 43.0 & EMA 3M < Dn || D-Dn: 2.2% & D-RSI: 28.40 & D-EMA < Dn',
     );
 
     final custom = defCfg.copyWith(

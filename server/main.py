@@ -10,7 +10,7 @@ from typing import Any, Optional
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
-from .alert_engine import CentralAlertEngine, format_alert_message
+from .alert_engine import CentralAlertEngine, format_alert_message, format_alert_title
 from .config import ServerSettings, load_settings
 from .feeds.market_hub import CentralMarketHub
 from .models import RegisterFcmTokenRequest, SyncDeviceRequest
@@ -281,19 +281,20 @@ def create_app(
 
         dev_id = str(target["device_id"])
         fcm_token = target.get("fcm_token")
-        title = "Alert on SUIUSDT"
+        fmt = target.get("alert_format")
+        title = format_alert_title(symbol="XRPUSDT", latest_price=0.7843, alert_format=fmt)
         body = format_alert_message(
-            lead="RSI 1M > 55.2",
-            latest_price=0.5935,
-            prev_day_close=0.5542,
-            ema_ctx=(True, 0.5918),
-            daily_rsi=32.77,
-            ema_d1=(True, 0.6196),
-            alert_format=target.get("alert_format"),
+            lead="RSI 1M > 56.9",
+            latest_price=0.7843,
+            prev_day_close=0.7222,
+            ema_ctx=(True, 0.7810),
+            daily_rsi=27.76,
+            ema_d1=(False, 0.8396),
+            alert_format=fmt,
         )
         log_obj = {
             "id": "test_push",
-            "symbol": "SUIUSDT",
+            "symbol": "XRPUSDT",
             "exchange": "CRYPTO",
             "timeframe": "m1",
             "title": title,
@@ -305,7 +306,7 @@ def create_app(
             fcm_token,
             title=title,
             body=body,
-            symbol="SUIUSDT",
+            symbol="XRPUSDT",
             exchange="CRYPTO",
             timeframe="m1",
         )

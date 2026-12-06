@@ -613,9 +613,6 @@ class TechnicalAlertService {
     String? msg;
     String? activeTfLabel = rule.timeframe.label;
 
-    final alertTitle = 'Alert on $symbol';
-    final currSym = rule.currencySymbol;
-
     final cfg = displayConfig ?? _cachedDisplayConfig;
     final emaCtxList = candlesByTf[cfg.emaTimeframe] ?? const [];
     final d1ListAll = candlesByTf[AlertTimeframe.d1] ?? const [];
@@ -624,6 +621,8 @@ class TechnicalAlertService {
         (rsiTfRaw.isNotEmpty
             ? rsiTfRaw.last.close
             : (d1ListAll.isNotEmpty ? d1ListAll.last.close : null));
+    final currSym = rule.currencySymbol;
+    final alertTitle = cfg.formatTitle(symbol: symbol, latestPrice: suffixLtp);
     double? resolvedPrevDayClose;
     if (liveQuote != null && liveQuote.prevClose > 0) {
       resolvedPrevDayClose = liveQuote.prevClose;
