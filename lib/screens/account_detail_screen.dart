@@ -920,6 +920,7 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                   return StockHoldingCard(
                     holding: h,
                     quote: q,
+                    showAccountBadge: false,
                     onLongPress: () => _onStockLongPress(h, q),
                   );
                 }),

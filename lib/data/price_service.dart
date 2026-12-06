@@ -39,31 +39,31 @@ class HybridIndianPriceService implements PriceService {
   };
 
   static const List<Map<String, String>> popularCryptoList = [
-    {'symbol': 'BTCUSDT', 'name': 'Bitcoin / Tether (24x7)', 'exchange': 'CRYPTO'},
-    {'symbol': 'ETHUSDT', 'name': 'Ethereum / Tether (24x7)', 'exchange': 'CRYPTO'},
-    {'symbol': 'SOLUSDT', 'name': 'Solana / Tether (24x7)', 'exchange': 'CRYPTO'},
-    {'symbol': 'BNBUSDT', 'name': 'BNB / Tether (24x7)', 'exchange': 'CRYPTO'},
-    {'symbol': 'XRPUSDT', 'name': 'XRP / Tether (24x7)', 'exchange': 'CRYPTO'},
-    {'symbol': 'DOGEUSDT', 'name': 'Dogecoin / Tether (24x7)', 'exchange': 'CRYPTO'},
-    {'symbol': 'ADAUSDT', 'name': 'Cardano / Tether (24x7)', 'exchange': 'CRYPTO'},
-    {'symbol': 'AVAXUSDT', 'name': 'Avalanche / Tether (24x7)', 'exchange': 'CRYPTO'},
-    {'symbol': 'LINKUSDT', 'name': 'Chainlink / Tether (24x7)', 'exchange': 'CRYPTO'},
-    {'symbol': 'SUIUSDT', 'name': 'Sui / Tether (24x7)', 'exchange': 'CRYPTO'},
+    {'symbol': 'BTCUSDT', 'name': 'Bitcoin / Tether', 'exchange': 'CRYPTO'},
+    {'symbol': 'ETHUSDT', 'name': 'Ethereum / Tether', 'exchange': 'CRYPTO'},
+    {'symbol': 'SOLUSDT', 'name': 'Solana / Tether', 'exchange': 'CRYPTO'},
+    {'symbol': 'BNBUSDT', 'name': 'BNB / Tether', 'exchange': 'CRYPTO'},
+    {'symbol': 'XRPUSDT', 'name': 'XRP / Tether', 'exchange': 'CRYPTO'},
+    {'symbol': 'DOGEUSDT', 'name': 'Dogecoin / Tether', 'exchange': 'CRYPTO'},
+    {'symbol': 'ADAUSDT', 'name': 'Cardano / Tether', 'exchange': 'CRYPTO'},
+    {'symbol': 'AVAXUSDT', 'name': 'Avalanche / Tether', 'exchange': 'CRYPTO'},
+    {'symbol': 'LINKUSDT', 'name': 'Chainlink / Tether', 'exchange': 'CRYPTO'},
+    {'symbol': 'SUIUSDT', 'name': 'Sui / Tether', 'exchange': 'CRYPTO'},
   ];
 
   static const List<Map<String, String>> popularUsStocksList = [
-    {'symbol': 'AAPL', 'name': 'Apple Inc. (NASDAQ)', 'exchange': 'US'},
-    {'symbol': 'TSLA', 'name': 'Tesla Inc. (NASDAQ)', 'exchange': 'US'},
-    {'symbol': 'NVDA', 'name': 'NVIDIA Corp. (NASDAQ)', 'exchange': 'US'},
-    {'symbol': 'MSFT', 'name': 'Microsoft Corp. (NASDAQ)', 'exchange': 'US'},
-    {'symbol': 'AMZN', 'name': 'Amazon.com Inc. (NASDAQ)', 'exchange': 'US'},
-    {'symbol': 'GOOGL', 'name': 'Alphabet Inc. (NASDAQ)', 'exchange': 'US'},
-    {'symbol': 'META', 'name': 'Meta Platforms Inc. (NASDAQ)', 'exchange': 'US'},
-    {'symbol': 'AMD', 'name': 'Advanced Micro Devices (NASDAQ)', 'exchange': 'US'},
-    {'symbol': 'NFLX', 'name': 'Netflix Inc. (NASDAQ)', 'exchange': 'US'},
+    {'symbol': 'AAPL', 'name': 'Apple Inc.', 'exchange': 'US'},
+    {'symbol': 'TSLA', 'name': 'Tesla Inc.', 'exchange': 'US'},
+    {'symbol': 'NVDA', 'name': 'NVIDIA Corp.', 'exchange': 'US'},
+    {'symbol': 'MSFT', 'name': 'Microsoft Corp.', 'exchange': 'US'},
+    {'symbol': 'AMZN', 'name': 'Amazon.com Inc.', 'exchange': 'US'},
+    {'symbol': 'GOOGL', 'name': 'Alphabet Inc.', 'exchange': 'US'},
+    {'symbol': 'META', 'name': 'Meta Platforms Inc.', 'exchange': 'US'},
+    {'symbol': 'AMD', 'name': 'Advanced Micro Devices', 'exchange': 'US'},
+    {'symbol': 'NFLX', 'name': 'Netflix Inc.', 'exchange': 'US'},
     {'symbol': 'SPY', 'name': 'SPDR S&P 500 ETF Trust', 'exchange': 'US'},
-    {'symbol': 'QQQ', 'name': 'Invesco QQQ Trust (Nasdaq-100)', 'exchange': 'US'},
-    {'symbol': 'COIN', 'name': 'Coinbase Global Inc. (NASDAQ)', 'exchange': 'US'},
+    {'symbol': 'QQQ', 'name': 'Invesco QQQ Trust', 'exchange': 'US'},
+    {'symbol': 'COIN', 'name': 'Coinbase Global Inc.', 'exchange': 'US'},
   ];
 
   static bool isCryptoSymbol(String symbol, {String? exchange}) {

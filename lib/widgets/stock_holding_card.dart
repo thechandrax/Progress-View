@@ -13,12 +13,14 @@ class StockHoldingCard extends StatelessWidget {
   final HoldingSummary holding;
   final Quote? quote;
   final VoidCallback? onLongPress;
+  final bool showAccountBadge;
 
   const StockHoldingCard({
     super.key,
     required this.holding,
     this.quote,
     this.onLongPress,
+    this.showAccountBadge = true,
   });
 
   @override
@@ -272,7 +274,7 @@ class StockHoldingCard extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                              if (holding.accountName != null && holding.accountName!.isNotEmpty) ...[
+                              if (showAccountBadge && holding.accountName != null && holding.accountName!.isNotEmpty) ...[
                                 const SizedBox(width: 6),
                                 Flexible(
                                   child: Container(
@@ -488,7 +490,7 @@ class StockHoldingCard extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      formatInr(alloc.avgPrice),
+                      'Avg. ${formatInr(alloc.avgPrice)}',
                       style: const TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,

@@ -458,9 +458,13 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('Crypto 24×7 (BTCUSDT)'), findsOneWidget);
-    expect(find.text('US Stocks (AAPL, TSLA)'), findsOneWidget);
+    expect(find.text('Cryptocurrency'), findsOneWidget);
+    expect(find.text('US Stocks'), findsOneWidget);
     expect(find.text('BTCUSDT'), findsOneWidget);
+    expect(find.text('+ Group'), findsNothing);
+    expect(find.byIcon(Icons.candlestick_chart_rounded), findsNothing);
+    expect(find.textContaining('24x7'), findsNothing);
+    expect(find.textContaining('24×7'), findsNothing);
 
     await tester.tap(find.byIcon(Icons.tune_rounded));
     await tester.pump();
@@ -1054,9 +1058,13 @@ void main() {
     expect(find.text('Crypto (1)'), findsOneWidget);
     expect(find.text('US Stocks (1)'), findsOneWidget);
     expect(find.text('Indian Stocks (NSE)'), findsOneWidget);
-    // Group rows render Image-4 style cards with chart icon and without per-stock alert icon
-    expect(find.byIcon(Icons.candlestick_chart_rounded), findsWidgets);
+    // Group rows render Image-1 style cards without chart icon or per-stock alert icon, plus Set Alert / Edit buttons
+    expect(find.byIcon(Icons.candlestick_chart_rounded), findsNothing);
     expect(find.byIcon(Icons.add_alert_outlined), findsNothing);
+    expect(find.text('Set Alert'), findsWidgets);
+    expect(find.text('Edit'), findsWidgets);
+    expect(find.text('Set MTF Alert'), findsNothing);
+    expect(find.text('Edit / Stocks'), findsNothing);
 
     // Open full-screen ManageStockGroupScreen via AppBar group icon
     await tester.tap(find.byIcon(Icons.workspaces_outlined));
@@ -1369,6 +1377,7 @@ void main() {
                 ),
                 StockHoldingCard(
                   holding: singleHolding,
+                  showAccountBadge: false,
                   quote: Quote(symbol: 'ADANIGREEN.NS', ltp: 1200.0, prevClose: 1210.0, fetchedAt: DateTime.now()),
                 ),
               ],
@@ -1381,6 +1390,8 @@ void main() {
 
     expect(find.byType(SharesQtyBadge), findsNWidgets(4));
     expect(find.byType(MarqueeText), findsWidgets);
+    expect(find.textContaining('Avg.'), findsNWidgets(3));
+    expect(find.text('SANA'), findsNothing);
     expect(find.textContaining('sh @'), findsNothing);
     expect(find.textContaining('Shares'), findsNothing);
     expect(find.text('150'), findsOneWidget);
