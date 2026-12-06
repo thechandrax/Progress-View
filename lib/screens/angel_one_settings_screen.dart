@@ -327,6 +327,7 @@ class _AngelOneSettingsScreenState extends ConsumerState<AngelOneSettingsScreen>
     final alerts = ref.watch(technicalAlertsProvider).valueOrNull ?? [];
     final activeCount = alerts.where((a) => a.enabled).length;
     final bgEnabled = ref.watch(technicalBgMonitorEnabledProvider).valueOrNull ?? true;
+    final localScannerEnabled = ref.watch(technicalLocalScannerEnabledProvider).valueOrNull ?? false;
     final marketHoursOnly = ref.watch(technicalMarketHoursOnlyProvider).valueOrNull ?? true;
     final zeroFakeGuard = ref.watch(technicalZeroFakeGuardEnabledProvider).valueOrNull ?? true;
 
@@ -392,9 +393,11 @@ class _AngelOneSettingsScreenState extends ConsumerState<AngelOneSettingsScreen>
                                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF0F172A)),
                                 ),
                                 Text(
-                                  _isEnabled
-                                      ? 'SmartAPI live 1m/3m/1D multi-TF scanner'
-                                      : 'SmartAPI disabled — using fallback feed',
+                                  _centralEnabled
+                                      ? 'Cloud 24/7 scanner on Railway + FCM push'
+                                      : (_isEnabled
+                                          ? 'SmartAPI live 1m/3m/1D multi-TF scanner'
+                                          : 'SmartAPI disabled — using fallback feed'),
                                   style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                                 ),
                               ],
@@ -408,6 +411,36 @@ class _AngelOneSettingsScreenState extends ConsumerState<AngelOneSettingsScreen>
                                     angelOne: ref.read(priceServiceProvider).angelOne,
                                   );
                               ref.invalidate(technicalBgMonitorEnabledProvider);
+                            },
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 16, color: Color(0xFFCCFBF1)),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Local Phone Scanner (On-Device Angel One)',
+                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF0F172A)),
+                                ),
+                                Text(
+                                  'Keep OFF when Central Server is ON to avoid duplicate alerts',
+                                  style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          _buildToggleSwitch(
+                            value: localScannerEnabled,
+                            onChanged: (val) async {
+                              await ref.read(technicalAlertServiceProvider).setLocalPhoneScannerEnabled(
+                                    val,
+                                    angelOne: ref.read(priceServiceProvider).angelOne,
+                                  );
+                              ref.invalidate(technicalLocalScannerEnabledProvider);
                             },
                           ),
                         ],

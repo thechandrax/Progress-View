@@ -162,7 +162,7 @@ class CentralServerClient {
   void showSystemNotification({
     required String title,
     required String body,
-    String description = 'Central Server',
+    String description = '',
     String symbol = '',
     String exchange = 'NSE',
     String timeframe = 'm1',
@@ -172,7 +172,7 @@ class CentralServerClient {
       'body': body,
       'description': description,
       'url': '',
-      'source': 'Central Server',
+      'source': 'Progress View',
       'symbol': symbol,
       'exchange': exchange,
       'timeframe': timeframe,
@@ -355,6 +355,24 @@ class CentralServerClient {
     return null;
   }
 
+  Future<List<Map<String, dynamic>>> fetchHistory({int limit = 100}) async {
+    await ensureLoaded();
+    if (!isEnabled) return [];
+    try {
+      final res = await _dio.get(
+        '$_serverUrl/api/v1/history/$_deviceId',
+        queryParameters: {'limit': limit},
+      );
+      if (res.statusCode == 200 && res.data is Map) {
+        final raw = (res.data as Map)['history'];
+        if (raw is List) {
+          return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
   Future<Map<String, dynamic>> sendTestPush([String? overrideUrl]) async {
     await ensureLoaded();
     final base = _normalizeUrl(overrideUrl ?? _serverUrl);
@@ -394,7 +412,7 @@ class CentralServerClient {
               showSystemNotification(
                 title: data['title']?.toString() ?? 'Alert Triggered',
                 body: data['message']?.toString() ?? '',
-                description: '${data['source'] ?? 'Central Server'} • ${data['timeframe'] ?? '1m'}',
+                description: '',
                 symbol: data['symbol']?.toString() ?? '',
                 exchange: data['exchange']?.toString() ?? 'NSE',
                 timeframe: data['timeframe']?.toString() ?? 'm1',

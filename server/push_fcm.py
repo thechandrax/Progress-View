@@ -111,15 +111,36 @@ class FcmPushSender:
         exchange: str,
         timeframe: str,
     ) -> bool:
+        ok, _ = await self.send_alert_push_detailed(
+            fcm_token,
+            title=title,
+            body=body,
+            symbol=symbol,
+            exchange=exchange,
+            timeframe=timeframe,
+        )
+        return ok
+
+    async def send_alert_push_detailed(
+        self,
+        fcm_token: Optional[str],
+        *,
+        title: str,
+        body: str,
+        symbol: str,
+        exchange: str,
+        timeframe: str,
+    ) -> tuple[bool, bool]:
+        """Sends FCM HTTP v1 push and returns (sent_ok, token_unregistered)."""
         if not self.configured or not fcm_token:
-            return False
+            return False, False
 
         project_id = self._sa["project_id"]
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 access = await self._get_access_token(client)
                 if not access:
-                    return False
+                    return False, False
                 resp = await client.post(
                     f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send",
                     headers={
@@ -129,12 +150,19 @@ class FcmPushSender:
                     json={
                         "message": {
                             "token": fcm_token,
-                            "notification": {"title": title, "body": body},
+                            "notification": {
+                                "title": title,
+                                "body": body,
+                            },
                             "android": {
                                 "priority": "HIGH",
+                                "ttl": "300s",
+                                "direct_boot_ok": True,
                                 "notification": {
                                     "channel_id": "progress_plus_stock_alerts_channel",
                                     "sound": "default",
+                                    "icon": "ic_stat_pv",
+                                    "color": "#16A34A",
                                 },
                             },
                             "data": {
@@ -145,7 +173,11 @@ class FcmPushSender:
                         }
                     },
                 )
-                return resp.status_code == 200
+                if resp.status_code == 200:
+                    return True, False
+                is_unreg = resp.status_code in (404, 410) or "UNREGISTERED" in resp.text
+                log.warning("FCM HTTP %s: %s", resp.status_code, resp.text[:300])
+                return False, is_unreg
         except Exception as exc:
             log.warning("FCM push failed: %s", exc)
-            return False
+            return False, False

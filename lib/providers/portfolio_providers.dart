@@ -368,6 +368,10 @@ final technicalBgMonitorEnabledProvider = FutureProvider<bool>((ref) async {
   return ref.watch(technicalAlertServiceProvider).isBackgroundMonitorEnabled();
 });
 
+final technicalLocalScannerEnabledProvider = FutureProvider<bool>((ref) async {
+  return ref.watch(technicalAlertServiceProvider).isLocalPhoneScannerEnabled();
+});
+
 final technicalMarketHoursOnlyProvider = FutureProvider<bool>((ref) async {
   return ref.watch(technicalAlertServiceProvider).isMarketHoursOnly();
 });

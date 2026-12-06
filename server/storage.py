@@ -183,6 +183,19 @@ class ServerStorage:
             await self._push_device_to_supabase(record)
         return record
 
+    async def clear_fcm_token(self, device_id: str) -> None:
+        clean_id = device_id.strip()
+        async with self._lock:
+            dev = self._state["devices"].get(clean_id)
+            if not isinstance(dev, dict) or not dev.get("fcm_token"):
+                return
+            dev["fcm_token"] = None
+            dev["updated_at"] = datetime.now(timezone.utc).isoformat()
+            self._save_local()
+            snapshot = dict(dev)
+        if self.settings.has_supabase:
+            await self._push_device_to_supabase(snapshot)
+
     async def get_device(self, device_id: str) -> Optional[dict[str, Any]]:
         async with self._lock:
             local = self._state["devices"].get(device_id)

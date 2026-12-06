@@ -787,8 +787,11 @@ class MainActivity : FlutterActivity() {
         val smallIcon = if (statIcon != 0) statIcon else applicationContext.resources.getIdentifier("ic_launcher", "mipmap", packageName)
         val iconRes = if (smallIcon != 0) smallIcon else android.R.drawable.ic_dialog_info
 
-        // Build expandable details view: when arrow is clicked in drawer, displays full detailed news
-        val detailedText = if (!newsDescription.isNullOrBlank() && newsDescription != body) {
+        val alertGroupKey = "progress_view_alerts_group"
+        val isAlertNotif = !symbol.isNullOrBlank()
+
+        // Keep TradingView alert notifications crisp with only "Progress View" label (never append extra source strings)
+        val detailedText = if (!isAlertNotif && !newsDescription.isNullOrBlank() && newsDescription != body) {
             "$body\n\n$newsDescription"
         } else {
             body
@@ -797,10 +800,7 @@ class MainActivity : FlutterActivity() {
         val bigTextStyle = NotificationCompat.BigTextStyle()
             .setBigContentTitle(title)
             .bigText(detailedText)
-            .setSummaryText(source ?: "Market News")
-
-        val alertGroupKey = "progress_view_alerts_group"
-        val isAlertNotif = !symbol.isNullOrBlank()
+            .setSummaryText(if (isAlertNotif) "Progress View" else (source ?: "Market News"))
 
         val notificationBuilder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(iconRes)
@@ -842,7 +842,7 @@ class MainActivity : FlutterActivity() {
                 .setColor(0xFF16A34A.toInt())
                 .setContentTitle("Progress View")
                 .setContentText(body)
-                .setStyle(NotificationCompat.InboxStyle().setSummaryText("Progress View Alerts"))
+                .setStyle(NotificationCompat.InboxStyle().setSummaryText("Progress View"))
                 .setGroup(alertGroupKey)
                 .setGroupSummary(true)
                 .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)

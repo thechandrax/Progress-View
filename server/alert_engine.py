@@ -480,7 +480,7 @@ def evaluate_target(
         "timeframe": active_tf_label,
         "triggered_value": current_val,
         "triggered_at": now_iso,
-        "source": f"{group_name} • Central Server" if (is_group and group_name) else "Central Server",
+        "source": "Progress View",
     }
     return {
         "matched": True,
@@ -720,7 +720,7 @@ class CentralAlertEngine:
         exchange: str,
         timeframe: str,
     ) -> None:
-        await self.fcm.send_alert_push(
+        _sent, unregistered = await self.fcm.send_alert_push_detailed(
             fcm_token,
             title=str(log_obj.get("title") or "Stock Alert"),
             body=str(log_obj.get("message") or ""),
@@ -728,5 +728,7 @@ class CentralAlertEngine:
             exchange=exchange,
             timeframe=timeframe,
         )
+        if unregistered:
+            await self.storage.clear_fcm_token(device_id)
         if self._on_trigger_ws is not None:
             await self._on_trigger_ws(device_id, {**log_obj, "exchange": exchange, "timeframe": timeframe})

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/notifications/alert_notification_service.dart';
 import '../core/notifications/technical_alert_service.dart';
+import '../core/sync/central_server_client.dart';
 import '../core/sync/cloud_backup_service.dart';
 import '../core/sync/fcm_push_service.dart';
 import '../core/sync/local_storage_sync.dart';
@@ -32,6 +33,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
   Timer? _autoBackupTimer;
   Timer? _debounceSyncTimer;
   StreamSubscription<Map<String, String>>? _fcmChartSub;
+  StreamSubscription<Map<String, dynamic>>? _centralAlertSub;
   bool _isAutoRestoring = false;
 
   final List<Widget> _screens = const [
@@ -64,6 +66,15 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
             nav['timeframe'] ?? 'm1',
           );
         }
+      });
+      _centralAlertSub = CentralServerClient.instance.triggeredAlertsStream.listen((data) async {
+        try {
+          final added = await TechnicalAlertService.instance.mergeCloudLogs([data]);
+          if (added > 0 && mounted) {
+            ref.invalidate(technicalAlertHistoryProvider);
+            ref.invalidate(technicalAlertsProvider);
+          }
+        } catch (_) {}
       });
       LocalStorageSync.onExternalSyncNeeded = _scheduleDebouncedExternalSync;
     }
@@ -193,6 +204,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     _autoBackupTimer?.cancel();
     _debounceSyncTimer?.cancel();
     _fcmChartSub?.cancel();
+    _centralAlertSub?.cancel();
     LocalStorageSync.onExternalSyncNeeded = null;
     super.dispose();
   }
@@ -220,6 +232,10 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
       final svc = ref.read(technicalAlertServiceProvider);
       final priceSvc = ref.read(priceServiceProvider);
       await svc.consumeNativeUpdates();
+      final cloudHistory = await CentralServerClient.instance.fetchHistory();
+      if (cloudHistory.isNotEmpty) {
+        await svc.mergeCloudLogs(cloudHistory);
+      }
       await svc.syncToNative(angelOne: priceSvc.angelOne);
       if (mounted) {
         ref.invalidate(technicalAlertsProvider);

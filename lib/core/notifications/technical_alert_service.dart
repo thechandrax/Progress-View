@@ -54,6 +54,7 @@ class TechnicalAlertService {
   static const String _kGroupsKey = 'progress_plus_stock_groups_v1';
   static const String _kHistoryKey = 'progress_plus_technical_alert_history_v1';
   static const String _kBgMonitorEnabledKey = 'progress_plus_tech_bg_monitor_v1';
+  static const String _kLocalPhoneScannerKey = 'progress_plus_local_phone_scanner_v1';
   static const String _kMarketHoursOnlyKey = 'progress_plus_tech_market_hours_only_v1';
   static const String _kZeroFakeGuardKey = 'progress_plus_tech_zero_fake_guard_v1';
   static const MethodChannel _systemChannel =
@@ -298,6 +299,42 @@ class TechnicalAlertService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kBgMonitorEnabledKey, enabled);
     await syncToNative(angelOne: angelOne);
+  }
+
+  Future<bool> isLocalPhoneScannerEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_kLocalPhoneScannerKey) ?? false;
+  }
+
+  Future<void> setLocalPhoneScannerEnabled(
+    bool enabled, {
+    AngelOneService? angelOne,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kLocalPhoneScannerKey, enabled);
+    await syncToNative(angelOne: angelOne);
+  }
+
+  /// Merges cloud-triggered logs (from WebSocket or /api/v1/history) into local Alert History.
+  Future<int> mergeCloudLogs(List<Map<String, dynamic>> rawLogs) async {
+    if (rawLogs.isEmpty) return 0;
+    final parsed = rawLogs
+        .map((m) => AlertTriggerLog.fromMap(Map<String, dynamic>.from(m)))
+        .where((l) => l.symbol.isNotEmpty)
+        .toList();
+    if (parsed.isEmpty) return 0;
+
+    final history = await getHistory();
+    final existingIds = history.map((h) => h.id).toSet();
+    final fresh = parsed.where((l) => !existingIds.contains(l.id)).toList();
+    if (fresh.isEmpty) return 0;
+
+    fresh.sort((a, b) => b.triggeredAt.compareTo(a.triggeredAt));
+    final merged = [...fresh, ...history];
+    merged.sort((a, b) => b.triggeredAt.compareTo(a.triggeredAt));
+    await saveHistory(merged);
+    unreadTriggerCount.value += fresh.length;
+    return fresh.length;
   }
 
   Future<bool> isMarketHoursOnly() async {
@@ -1100,12 +1137,47 @@ class TechnicalAlertService {
     return true;
   }
 
+  Future<void> _enrichLocalCandlesOnMatch(
+    PriceService priceService,
+    String sym,
+    String exch,
+    String? tok,
+    Map<AlertTimeframe, List<Candle>> candlesByTf,
+    Map<String, List<Candle>> cycleCandleCache,
+  ) async {
+    final futures = <Future<void>>[];
+    for (final tf in const [AlertTimeframe.m3, AlertTimeframe.d1]) {
+      if (candlesByTf[tf] != null && candlesByTf[tf]!.isNotEmpty) continue;
+      futures.add(
+        _fetchCandlesCached(
+          priceService,
+          sym,
+          tf,
+          angelToken: tok,
+          exchange: exch,
+          cycleCache: cycleCandleCache,
+        ).then((bars) {
+          if (bars.isNotEmpty) candlesByTf[tf] = bars;
+        }),
+      );
+    }
+    if (futures.isNotEmpty) {
+      await Future.wait(futures);
+    }
+  }
+
   /// Evaluates all enabled single-stock and Group MTF alerts with 2-stage slow-TF pre-filtering.
   Future<List<AlertTriggerLog>> evaluateAllAlerts(
     PriceService priceService, {
     bool notifyPhone = true,
   }) async {
     if (_isEvaluating) return [];
+    // When Central Server handles 24/7 scanning and on-device fallback is OFF, skip duplicate local phone alerts.
+    if (notifyPhone &&
+        CentralServerClient.instance.isEnabled &&
+        !(await isLocalPhoneScannerEnabled())) {
+      return [];
+    }
     _isEvaluating = true;
 
     try {
@@ -1202,14 +1274,52 @@ class TechnicalAlertService {
           }
 
           final q = liveQuotes[rule.symbol] ?? liveQuotes['${rule.symbol}.NS'];
-          final outcome = evaluateRule(
+          var outcome = evaluateRule(
             rule,
             candlesByTf[rule.timeframe] ?? const [],
             candlesByTimeframe: candlesByTf,
             liveQuote: q,
-            sourceLabel: 'Live Monitor',
+            sourceLabel: 'Progress View',
             now: now,
           );
+          if (outcome.triggerLog != null &&
+              (!candlesByTf.containsKey(AlertTimeframe.m3) ||
+                  !candlesByTf.containsKey(AlertTimeframe.d1))) {
+            await _enrichLocalCandlesOnMatch(
+              priceService,
+              rule.symbol,
+              rule.exchange,
+              rule.angelToken,
+              candlesByTf,
+              cycleCandleCache,
+            );
+            final fullRes = _evaluateForSymbol(
+              symbol: rule.symbol,
+              rule: rule,
+              candlesByTf: candlesByTf,
+              liveQuote: q,
+              prevBarIso: rule.lastEvaluatedBarIso,
+              prevLastValue: rule.lastEvaluatedValue,
+              prevArmedLocked: rule.isArmedLocked,
+              now: now,
+            );
+            if (fullRes.message != null) {
+              outcome = TechnicalEvaluationOutcome(
+                updatedRule: outcome.updatedRule,
+                triggerLog: AlertTriggerLog(
+                  id: outcome.triggerLog!.id,
+                  alertId: outcome.triggerLog!.alertId,
+                  symbol: outcome.triggerLog!.symbol,
+                  title: fullRes.title ?? outcome.triggerLog!.title,
+                  message: fullRes.message!,
+                  timeframe: outcome.triggerLog!.timeframe,
+                  triggeredValue: outcome.triggerLog!.triggeredValue,
+                  triggeredAt: outcome.triggerLog!.triggeredAt,
+                  source: 'Progress View',
+                ),
+              );
+            }
+          }
           updatedList[i] = outcome.updatedRule;
 
           if (outcome.triggerLog != null) {
@@ -1292,7 +1402,7 @@ class TechnicalAlertService {
             }
 
             final q = liveQuotes[sym] ?? liveQuotes['$sym.NS'];
-            final res = _evaluateForSymbol(
+            var res = _evaluateForSymbol(
               symbol: sym,
               rule: rule,
               candlesByTf: symCandles,
@@ -1302,6 +1412,30 @@ class TechnicalAlertService {
               prevArmedLocked: newArmedFlags[sym] ?? false,
               now: now,
             );
+
+            if (res.matched &&
+                res.displayValue != null &&
+                (!symCandles.containsKey(AlertTimeframe.m3) ||
+                    !symCandles.containsKey(AlertTimeframe.d1))) {
+              await _enrichLocalCandlesOnMatch(
+                priceService,
+                sym,
+                exch,
+                tok,
+                symCandles,
+                cycleCandleCache,
+              );
+              res = _evaluateForSymbol(
+                symbol: sym,
+                rule: rule,
+                candlesByTf: symCandles,
+                liveQuote: q,
+                prevBarIso: newGroupBars[sym],
+                prevLastValue: newGroupVals[sym],
+                prevArmedLocked: newArmedFlags[sym] ?? false,
+                now: now,
+              );
+            }
 
             newArmedFlags[sym] = res.nextArmedLocked;
             if (res.displayValue != null) {
@@ -1325,7 +1459,7 @@ class TechnicalAlertService {
                 timeframe: res.activeTimeframeLabel ?? rule.timeframe.label,
                 triggeredValue: res.displayValue!,
                 triggeredAt: now,
-                source: 'Group Scan',
+                source: 'Progress View',
               );
               newLogs.add(log);
               if (notifyPhone) {
@@ -1372,9 +1506,9 @@ class TechnicalAlertService {
       await _systemChannel.invokeMethod('showNotification', {
         'title': log.title,
         'body': log.message,
-        'description': '${log.source} • ${log.timeframe}',
+        'description': '',
         'url': '',
-        'source': 'Angel One SmartAPI',
+        'source': 'Progress View',
         'symbol': log.symbol,
         'exchange': exchange,
         'timeframe': timeframeName,
@@ -1391,6 +1525,7 @@ class TechnicalAlertService {
     try {
       final list = alerts ?? await getAlerts();
       final bgEnabled = await isBackgroundMonitorEnabled();
+      final localScannerEnabled = await isLocalPhoneScannerEnabled();
       final marketHoursOnly = await isMarketHoursOnly();
 
       final svc = angelOne ?? AngelOneService();
@@ -1415,8 +1550,8 @@ class TechnicalAlertService {
         }
       }
 
-      // Cloud Central Server runs 24/7 via FCM push, so hide the sticky local foreground service when cloud mode is active.
-      final localBgEnabled = bgEnabled && !CentralServerClient.instance.isEnabled;
+      // Only run sticky local foreground service when Local Phone Scanner is explicitly enabled.
+      final localBgEnabled = bgEnabled && localScannerEnabled;
 
       await _systemChannel.invokeMethod('syncTechnicalAlerts', {
         'enabled': localBgEnabled,
@@ -1491,11 +1626,12 @@ class TechnicalAlertService {
       await prefs.setString(_kAlertsKey, jsonEncode(rules.map((a) => a.toMap()).toList()));
     }
     if (data['history'] is List) {
-      final logs = (data['history'] as List)
-          .whereType<Map>()
-          .map((e) => AlertTriggerLog.fromMap(Map<String, dynamic>.from(e)))
-          .toList();
-      await saveHistory(logs);
+      await mergeCloudLogs(
+        (data['history'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList(),
+      );
     }
     return true;
   }
