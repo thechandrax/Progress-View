@@ -351,6 +351,26 @@ class CentralServerClient {
     return null;
   }
 
+  Future<Map<String, dynamic>> sendTestPush([String? overrideUrl]) async {
+    await ensureLoaded();
+    final base = _normalizeUrl(overrideUrl ?? _serverUrl);
+    if (base.isEmpty) {
+      return {'ok': false, 'error': 'Enter a server URL first'};
+    }
+    try {
+      final res = await _dio.post(
+        '$base/api/v1/alerts/test-push',
+        queryParameters: {'device_id': _deviceId},
+      );
+      if (res.statusCode == 200 && res.data is Map) {
+        return Map<String, dynamic>.from(res.data as Map);
+      }
+      return {'ok': false, 'error': 'HTTP ${res.statusCode}'};
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+  }
+
   Future<void> connectAlertStream() async {
     if (!isEnabled || _ws != null) return;
     try {

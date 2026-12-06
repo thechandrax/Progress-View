@@ -56,12 +56,14 @@ class FcmPushService {
         sound: true,
       );
 
-      messaging.onRegistered.listen((newToken) {
+      // Listen for FCM registration token refreshes and fetch the current token immediately.
+      // ignore: deprecated_member_use
+      messaging.onTokenRefresh.listen((newToken) {
         if (newToken.trim().isNotEmpty) {
           CentralServerClient.instance.updateFcmToken(newToken);
         }
       });
-      await messaging.register();
+      await refreshToken();
 
       // Foreground FCM fallback: show native alert banner if live WebSocket stream is offline.
       FirebaseMessaging.onMessage.listen((RemoteMessage message) {
@@ -103,6 +105,27 @@ class FcmPushService {
     } catch (_) {
       // Non-fatal fallback: device continues with local monitor & WS stream.
     }
+  }
+
+  /// Fetches the active Android/iOS FCM registration token and uploads it if Central Server is enabled.
+  Future<String?> refreshToken() async {
+    if (kIsWeb ||
+        Platform.environment.containsKey('FLUTTER_TEST') ||
+        (!Platform.isAndroid && !Platform.isIOS)) {
+      return null;
+    }
+    try {
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp();
+      }
+      // ignore: deprecated_member_use
+      final token = await FirebaseMessaging.instance.getToken();
+      if (token != null && token.trim().isNotEmpty) {
+        await CentralServerClient.instance.updateFcmToken(token.trim());
+        return token.trim();
+      }
+    } catch (_) {}
+    return null;
   }
 
   Map<String, String>? _extractChartNav(Map<String, dynamic> data) {

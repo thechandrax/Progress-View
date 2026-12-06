@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/security/totp_generator.dart';
 import '../core/sync/central_server_client.dart';
+import '../core/sync/fcm_push_service.dart';
 import '../data/services/angel_one_service.dart';
 import '../providers/portfolio_providers.dart';
 
@@ -25,6 +26,7 @@ class _AngelOneSettingsScreenState extends ConsumerState<AngelOneSettingsScreen>
   bool _isTestingServer = false;
   bool _isPushingSync = false;
   bool _isPullingSync = false;
+  bool _isSendingTestPush = false;
   CentralServerHealth? _serverHealth;
 
   bool _isTesting = false;
@@ -108,6 +110,9 @@ class _AngelOneSettingsScreenState extends ConsumerState<AngelOneSettingsScreen>
 
   Future<void> _testCentralServer() async {
     await _saveCentralServerSettings(showToast: false);
+    if (CentralServerClient.instance.fcmToken.isEmpty) {
+      await FcmPushService.instance.refreshToken();
+    }
     setState(() => _isTestingServer = true);
     final health = await CentralServerClient.instance.testHealth(_serverUrlCtrl.text);
     if (mounted) {
@@ -120,6 +125,9 @@ class _AngelOneSettingsScreenState extends ConsumerState<AngelOneSettingsScreen>
 
   Future<void> _pushSyncToServer() async {
     await _saveCentralServerSettings(showToast: false);
+    if (CentralServerClient.instance.fcmToken.isEmpty) {
+      await FcmPushService.instance.refreshToken();
+    }
     setState(() => _isPushingSync = true);
     final ok = await ref.read(technicalAlertServiceProvider).syncToCentralServer(
           angelOne: ref.read(priceServiceProvider).angelOne,
@@ -134,6 +142,40 @@ class _AngelOneSettingsScreenState extends ConsumerState<AngelOneSettingsScreen>
                 : 'Sync failed — check Server URL and toggle ON.',
           ),
           backgroundColor: ok ? const Color(0xFF0D9488) : const Color(0xFFDC2626),
+        ),
+      );
+    }
+  }
+
+  Future<void> _sendTestPush() async {
+    await _saveCentralServerSettings(showToast: false);
+    if (CentralServerClient.instance.fcmToken.isEmpty) {
+      await FcmPushService.instance.refreshToken();
+    }
+    setState(() => _isSendingTestPush = true);
+    await ref.read(technicalAlertServiceProvider).syncToCentralServer(
+          angelOne: ref.read(priceServiceProvider).angelOne,
+        );
+    final res = await CentralServerClient.instance.sendTestPush(_serverUrlCtrl.text);
+    if (mounted) {
+      setState(() => _isSendingTestPush = false);
+      final ok = res['ok'] == true;
+      final fcmSent = res['fcm_push_sent'] == true;
+      final hasTok = res['has_fcm_token'] == true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? (fcmSent
+                    ? 'Test FCM Push & Live Alert sent! Check notification bar.'
+                    : hasTok
+                        ? 'Live WS Alert sent (FCM returned false — check Firebase key).'
+                        : 'Live WS Alert sent (Phone FCM token still pending).')
+                : 'Test Push failed: ${res['error'] ?? 'Check server connection'}',
+          ),
+          backgroundColor: ok
+              ? (fcmSent ? const Color(0xFF0D9488) : const Color(0xFFD97706))
+              : const Color(0xFFDC2626),
         ),
       );
     }
@@ -597,6 +639,25 @@ class _AngelOneSettingsScreenState extends ConsumerState<AngelOneSettingsScreen>
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF0F766E),
+                            side: const BorderSide(color: Color(0xFF99F6E4)),
+                            backgroundColor: const Color(0xFFF0FDFA),
+                          ),
+                          icon: _isSendingTestPush
+                              ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Icon(Icons.notifications_active_outlined, size: 16),
+                          label: const Text(
+                            'Send Test Alert Notification (Verify Push + WS)',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          ),
+                          onPressed: _isSendingTestPush ? null : _sendTestPush,
+                        ),
                       ),
                     ],
                   ),

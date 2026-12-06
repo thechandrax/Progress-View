@@ -262,3 +262,9 @@ def test_fastapi_sync_quotes_candles_and_alert_trigger(tmp_path: Path) -> None:
         assert pulled2.status_code == 200
         assert len(pulled2.json()["alerts"]) == 1
         assert len(pulled2.json()["groups"]) == 1
+
+        test_push = client.post("/api/v1/alerts/test-push", params={"device_id": "dev_test_1"})
+        assert test_push.status_code == 200
+        assert test_push.json()["ok"] is True
+        assert test_push.json()["ws_sent"] is True
+        assert test_push.json()["has_fcm_token"] is True

@@ -254,6 +254,48 @@ def create_app(
         fired = await engine.evaluate_all_devices(device_id_filter=device_id)
         return {"triggered_count": len(fired), "triggered": fired}
 
+    @app.post("/api/v1/alerts/test-push")
+    async def send_test_push(device_id: Optional[str] = Query(default=None)) -> dict[str, Any]:
+        devices = await storage.list_devices()
+        target = None
+        if device_id:
+            target = next((d for d in devices if d.get("device_id") == device_id), None)
+        if target is None and devices:
+            target = next((d for d in devices if d.get("fcm_token")), devices[0])
+        if target is None:
+            raise HTTPException(status_code=404, detail="No synced device found. Tap Push Sync first.")
+
+        dev_id = str(target["device_id"])
+        fcm_token = target.get("fcm_token")
+        title = "Progress View Test Alert"
+        body = "Cloud FCM Push & Live WebSocket Alerts are working!"
+        log_obj = {
+            "id": "test_push",
+            "symbol": "BTCUSDT",
+            "exchange": "CRYPTO",
+            "timeframe": "m1",
+            "title": title,
+            "message": body,
+            "source": "Central Server Test",
+        }
+        await ws_manager.send_alert(dev_id, log_obj)
+        fcm_sent = await fcm.send_alert_push(
+            fcm_token,
+            title=title,
+            body=body,
+            symbol="BTCUSDT",
+            exchange="CRYPTO",
+            timeframe="m1",
+        )
+        return {
+            "ok": True,
+            "device_id": dev_id,
+            "ws_sent": True,
+            "fcm_configured": fcm.configured,
+            "has_fcm_token": bool(fcm_token),
+            "fcm_push_sent": fcm_sent,
+        }
+
     @app.websocket("/ws/stream")
     async def ws_stream(ws: WebSocket, device_id: Optional[str] = Query(default=None)) -> None:
         await ws_manager.connect(ws, device_id)
