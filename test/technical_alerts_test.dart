@@ -1224,6 +1224,10 @@ void main() {
   });
 
   testWidgets('CentralServerClient persists settings and AngelOneSettingsScreen renders Central Server card', (WidgetTester tester) async {
+    await CentralServerClient.instance.ensureLoaded();
+    expect(CentralServerClient.instance.isEnabled, isTrue);
+    expect(CentralServerClient.instance.serverUrl, CentralServerClient.defaultServerUrl);
+
     await CentralServerClient.instance.saveSettings(
       enabled: true,
       url: '192.168.1.50:8000/',

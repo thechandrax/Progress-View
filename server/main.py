@@ -72,8 +72,21 @@ def create_app(
         if start_workers:
             # Hydrate devices & history from Supabase on container restart/cold start
             await storage.load_all_from_supabase()
-            # Re-subscribe symbols from persisted devices before starting feeds
+            # Re-subscribe symbols & hydrate SmartAPI credentials from persisted devices before starting feeds
             for dev in await storage.list_devices():
+                ac = dev.get("angel_config")
+                if (
+                    not hub.india.has_credentials
+                    and isinstance(ac, dict)
+                    and ac.get("isEnabled")
+                    and all(str(ac.get(k) or "").strip() for k in ("apiKey", "clientId", "password", "totpSecret"))
+                ):
+                    hub.india.update_credentials(
+                        api_key=str(ac["apiKey"]),
+                        client_id=str(ac["clientId"]),
+                        password=str(ac["password"]),
+                        totp_secret=str(ac["totpSecret"]),
+                    )
                 crypto_syms = []
                 nse_tokens = {}
                 for g in dev.get("groups") or []:

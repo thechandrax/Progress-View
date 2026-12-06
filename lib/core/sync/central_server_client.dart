@@ -37,6 +37,8 @@ class CentralServerClient {
   CentralServerClient._();
   static final CentralServerClient instance = CentralServerClient._();
 
+  static const String defaultServerUrl = 'https://progress-view-production.up.railway.app';
+
   static const String _kEnabledKey = 'progress_plus_central_server_enabled_v1';
   static const String _kUrlKey = 'progress_plus_central_server_url_v1';
   static const String _kDeviceIdKey = 'progress_plus_central_device_id_v1';
@@ -72,8 +74,9 @@ class CentralServerClient {
   Future<void> ensureLoaded() async {
     if (_loaded) return;
     final prefs = await SharedPreferences.getInstance();
-    _enabled = prefs.getBool(_kEnabledKey) ?? false;
-    _serverUrl = _normalizeUrl(prefs.getString(_kUrlKey) ?? '');
+    _enabled = prefs.getBool(_kEnabledKey) ?? true;
+    final savedUrl = _normalizeUrl(prefs.getString(_kUrlKey) ?? '');
+    _serverUrl = savedUrl.isNotEmpty ? savedUrl : defaultServerUrl;
     _fcmToken = prefs.getString(_kFcmTokenKey) ?? '';
     var dev = prefs.getString(_kDeviceIdKey) ?? '';
     if (dev.isEmpty) {
@@ -108,7 +111,8 @@ class CentralServerClient {
   }) async {
     await ensureLoaded();
     _enabled = enabled;
-    _serverUrl = _normalizeUrl(url);
+    final norm = _normalizeUrl(url);
+    _serverUrl = norm.isNotEmpty ? norm : (enabled ? defaultServerUrl : '');
     if (fcmToken != null) {
       _fcmToken = fcmToken.trim();
     }

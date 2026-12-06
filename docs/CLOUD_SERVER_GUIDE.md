@@ -120,21 +120,21 @@ Both tables have Row Level Security (RLS) enabled and grant access to `service_r
 
 ## 5. Android App Setup & How to Test Everything
 
-### Step 1: Configure Settings in **Progress View**
+### Zero-Setup Automatic Sync (Built-In)
+- **Progress View** ships with **Central Server ON by default** pointing to `https://progress-view-production.up.railway.app` and **Background Alerts & Group Scanner** ON by default.
+- On every app launch (`main.dart`), the app automatically connects to Railway, uploads your FCM token, syncs your alerts/groups/SmartAPI session, and hides the sticky local foreground scanner notification — **no manual Settings setup or Push Sync tap required**.
+- Synced SmartAPI credentials are also backed up inside RLS-protected Supabase (`public.user_sync_state`) so Railway automatically restores your live SmartAPI WebSocket session even after a server restart or redeploy.
+
+### Optional Verification in Settings
 1. Open **Progress View → Settings → Angel One SmartAPI**.
-2. Turn **ON** **Background Alerts & Group Scanner (App Closed)**.
-3. Scroll to **Central Server (24/7 Cloud Alerts & Sync)** and turn the toggle **ON**.
-4. Enter FastAPI Server URL:
-   ```text
-   https://progress-view-production.up.railway.app
-   ```
-5. Tap **Test** and confirm the green status banner shows:
+2. Tap **Test** to confirm the status banner shows:
    - `Connected`
    - `Storage: supabase+local`
    - `Binance WS: Live (10)`
+   - `SmartAPI: Active` (if Angel One is configured)
    - `FCM Server: Ready`
    - `Phone Token: Active`
-6. Tap **Push Sync** to upload your alerts, stock groups, FCM token, and active Angel One session to Railway + Supabase.
+3. Use **Push Sync** only if you want to force an immediate manual sync after changing local settings.
 
 ### Step 2: 1-Tap Notification Verification (Works 24/7)
 - Tap **"Send Test Alert Notification (Verify Push + WS)"** directly below the **Push Sync** button.

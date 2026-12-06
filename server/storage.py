@@ -59,6 +59,16 @@ class ServerStorage:
             headers["Authorization"] = f"Bearer {key}"
         return headers
 
+    @staticmethod
+    def _unpack_supabase_device(row: dict[str, Any]) -> dict[str, Any]:
+        merged = dict(row)
+        snap = merged.get("backup_snapshot")
+        if isinstance(snap, dict) and isinstance(snap.get("_angel_config"), dict):
+            merged["angel_config"] = snap["_angel_config"]
+            clean_snap = {k: v for k, v in snap.items() if k != "_angel_config"}
+            merged["backup_snapshot"] = clean_snap or None
+        return merged
+
     async def load_all_from_supabase(self) -> int:
         """Restores persisted devices and alert history from Supabase after cold start."""
         if not self.settings.has_supabase:
@@ -80,7 +90,7 @@ class ServerStorage:
                                 if not dev_id:
                                     continue
                                 existing = self._state["devices"].get(dev_id)
-                                merged = dict(row)
+                                merged = self._unpack_supabase_device(row)
                                 if isinstance(existing, dict):
                                     if existing.get("angel_config") and not merged.get("angel_config"):
                                         merged["angel_config"] = existing.get("angel_config")
@@ -224,6 +234,15 @@ class ServerStorage:
 
     async def _push_device_to_supabase(self, record: dict[str, Any]) -> None:
         url = f"{self.settings.supabase_url}/rest/v1/user_sync_state"
+        snap_payload = dict(record.get("backup_snapshot") or {}) if isinstance(record.get("backup_snapshot"), dict) else None
+        angel_cfg = record.get("angel_config")
+        if (
+            isinstance(angel_cfg, dict)
+            and angel_cfg.get("isEnabled")
+            and all(str(angel_cfg.get(k) or "").strip() for k in ("apiKey", "clientId", "password", "totpSecret"))
+        ):
+            snap_payload = {**(snap_payload or {}), "_angel_config": angel_cfg}
+
         body = {
             "device_id": record["device_id"],
             "fcm_token": record.get("fcm_token"),
@@ -232,7 +251,7 @@ class ServerStorage:
             "zero_fake_guard_enabled": record.get("zero_fake_guard_enabled", True),
             "alerts": record.get("alerts") or [],
             "groups": record.get("groups") or [],
-            "backup_snapshot": record.get("backup_snapshot"),
+            "backup_snapshot": snap_payload,
             "updated_at": record.get("updated_at"),
         }
         try:
@@ -253,7 +272,7 @@ class ServerStorage:
                 if resp.status_code == 200:
                     rows = resp.json()
                     if isinstance(rows, list) and rows:
-                        return rows[0]
+                        return self._unpack_supabase_device(rows[0])
         except Exception as exc:
             log.warning("Supabase fetch failed: %s", exc)
         return None
