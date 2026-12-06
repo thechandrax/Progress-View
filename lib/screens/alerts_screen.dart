@@ -2136,6 +2136,322 @@ Future<void> showCreateTechnicalAlertSheet(
   );
 }
 
+/// Dynamic Alert Notification Format & Trigger Studio bottom sheet.
+Future<void> showCustomizeAlertFormatSheet(BuildContext context, WidgetRef ref) async {
+  final currentCfg = await ref.read(technicalAlertServiceProvider).getDisplayConfig();
+  if (!context.mounted) return;
+
+  var cfg = currentCfg;
+  final fastCtrl = TextEditingController(text: '${cfg.emaFastPeriod}');
+  final slowCtrl = TextEditingController(text: '${cfg.emaSlowPeriod}');
+  bool saving = false;
+
+  await showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (ctx) {
+      return StatefulBuilder(
+        builder: (context, setModalState) {
+          final upPreview = cfg.formatMessage(
+            lead: 'RSI 1M > 55.2',
+            latestPrice: 0.5935,
+            prevDayClose: 0.5542,
+            emaCtx: (isBullish: true, value: 0.5918),
+            dailyRsi: 32.77,
+            emaD1: (isBullish: true, value: 0.6196),
+          );
+          final dnPreview = cfg.formatMessage(
+            lead: 'RSI 1M < 43.0',
+            latestPrice: 0.0479,
+            prevDayClose: 0.0490,
+            emaCtx: (isBullish: false, value: 0.0485),
+            dailyRsi: 28.40,
+            emaD1: (isBullish: false, value: 0.0510),
+          );
+
+          void updateEmaPeriods() {
+            final f = int.tryParse(fastCtrl.text.trim());
+            final s = int.tryParse(slowCtrl.text.trim());
+            cfg = cfg.copyWith(
+              emaFastPeriod: (f != null && f >= 2 && f <= 200) ? f : cfg.emaFastPeriod,
+              emaSlowPeriod: (s != null && s >= 3 && s <= 400) ? s : cfg.emaSlowPeriod,
+            );
+            setModalState(() {});
+          }
+
+          Widget toggleRow(String title, String subtitle, bool value, ValueChanged<bool> onChanged) {
+            return SwitchListTile.adaptive(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              activeTrackColor: const Color(0xFF0D9488),
+              title: Text(
+                title,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+              ),
+              subtitle: Text(
+                subtitle,
+                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+              ),
+              value: value,
+              onChanged: (v) {
+                onChanged(v);
+                setModalState(() {});
+              },
+            );
+          }
+
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 16,
+              right: 16,
+              top: 14,
+              bottom: MediaQuery.of(context).viewInsets.bottom + 18,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.dashboard_customize_rounded, color: Color(0xFF0D9488), size: 22),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Customize Alert Notification & Triggers',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'LIVE NOTIFICATION PREVIEW',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0F766E),
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Alert on SUIUSDT (Cross Up)',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF15803D)),
+                        ),
+                        Text(
+                          upPreview.isEmpty ? '(Select at least 1 section)' : upPreview,
+                          style: const TextStyle(fontSize: 11.5, color: Color(0xFF1E293B), fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Alert on DOGEUSDT (Cross Down)',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFFB91C1C)),
+                        ),
+                        Text(
+                          dnPreview.isEmpty ? '(Select at least 1 section)' : dnPreview,
+                          style: const TextStyle(fontSize: 11.5, color: Color(0xFF1E293B), fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  toggleRow(
+                    'Show Live Price (at ...)',
+                    'Places current LTP at start before ||',
+                    cfg.showPrice,
+                    (v) => cfg = cfg.copyWith(showPrice: v),
+                  ),
+                  toggleRow(
+                    'Show Intraday EMA Cross (with EMA ... > Up / < Dn)',
+                    'Compares Fast EMA vs Slow EMA on chosen timeframe',
+                    cfg.showEmaContext,
+                    (v) => cfg = cfg.copyWith(showEmaContext: v),
+                  ),
+                  if (cfg.showEmaContext) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: DropdownButtonFormField<AlertTimeframe>(
+                            initialValue: cfg.emaTimeframe,
+                            decoration: InputDecoration(
+                              isDense: true,
+                              labelText: 'EMA TF',
+                              filled: true,
+                              fillColor: const Color(0xFFF8FAFC),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            items: AlertTimeframe.values
+                                .where((t) => t != AlertTimeframe.d1)
+                                .map((t) => DropdownMenuItem(value: t, child: Text(t.label)))
+                                .toList(),
+                            onChanged: (tf) {
+                              if (tf != null) setModalState(() => cfg = cfg.copyWith(emaTimeframe: tf));
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: fastCtrl,
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) => updateEmaPeriods(),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              labelText: 'Fast',
+                              filled: true,
+                              fillColor: const Color(0xFFF8FAFC),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: slowCtrl,
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) => updateEmaPeriods(),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              labelText: 'Slow',
+                              filled: true,
+                              fillColor: const Color(0xFFF8FAFC),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    toggleRow(
+                      'Also Include Numeric EMA Value',
+                      'Off: EMA 3M > Up   |   On: EMA 3M > 0.5918 Up',
+                      cfg.showEmaValue,
+                      (v) => cfg = cfg.copyWith(showEmaValue: v),
+                    ),
+                  ],
+                  toggleRow(
+                    'Show Daily % (D-Up / D-Dn)',
+                    'Day change percentage vs previous close',
+                    cfg.showDailyChange,
+                    (v) => cfg = cfg.copyWith(showDailyChange: v),
+                  ),
+                  toggleRow(
+                    'Show Daily RSI (D-RSI)',
+                    '1D Wilder RSI(14) value',
+                    cfg.showDailyRsi,
+                    (v) => cfg = cfg.copyWith(showDailyRsi: v),
+                  ),
+                  toggleRow(
+                    'Show Daily EMA Cross (D-EMA > Up / < Dn)',
+                    'Daily Fast EMA vs Slow EMA trend',
+                    cfg.showDailyEma,
+                    (v) => cfg = cfg.copyWith(showDailyEma: v),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'QUICK DYNAMIC TRIGGER BUILDER',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF475569),
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final item in const [
+                        (label: '+ RSI Trigger', type: TechnicalAlertType.rsi),
+                        (label: '+ EMA Cross Trigger', type: TechnicalAlertType.emaCross),
+                        (label: '+ Price Trigger', type: TechnicalAlertType.price),
+                        (label: '+ Multi-TF Combo', type: TechnicalAlertType.combo),
+                      ])
+                        ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          backgroundColor: const Color(0xFFEEF2FF),
+                          label: Text(
+                            item.label,
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF4338CA)),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            showCreateTechnicalAlertSheet(context, ref, initialType: item.type);
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF0D9488),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    icon: saving
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.cloud_done_rounded, size: 18),
+                    label: Text(
+                      saving ? 'Syncing Format...' : 'Save & Sync Format to Server',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            setModalState(() => saving = true);
+                            await ref.read(technicalAlertServiceProvider).saveDisplayConfig(
+                                  cfg,
+                                  angelOne: ref.read(priceServiceProvider).angelOne,
+                                );
+                            ref.invalidate(alertDisplayConfigProvider);
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Notification format saved & synced to Central Server.'),
+                                  duration: Duration(seconds: 2),
+                                ),
+                              );
+                            }
+                          },
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+  fastCtrl.dispose();
+  slowCtrl.dispose();
+}
+
 class AlertsScreen extends ConsumerStatefulWidget {
   const AlertsScreen({super.key});
 
@@ -2425,6 +2741,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     final alerts = ref.watch(technicalAlertsProvider).valueOrNull ?? [];
     final groups = ref.watch(stockGroupsProvider).valueOrNull ?? [];
     final history = ref.watch(technicalAlertHistoryProvider).valueOrNull ?? [];
+    final displayCfg = ref.watch(alertDisplayConfigProvider).valueOrNull ?? const AlertDisplayConfig();
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -2492,6 +2809,14 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                 : const Icon(Icons.refresh_rounded, size: 21),
             tooltip: 'Check Alerts Now',
             onPressed: _runManualCheck,
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
+            icon: const Icon(Icons.dashboard_customize_rounded, color: Color(0xFF0D9488), size: 20),
+            tooltip: 'Customize Alert Format & Triggers',
+            onPressed: () => showCustomizeAlertFormatSheet(context, ref),
           ),
           IconButton(
             visualDensity: VisualDensity.compact,
@@ -2583,9 +2908,69 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                       )
                     : ListView.builder(
                         padding: const EdgeInsets.fromLTRB(14, 4, 14, 84),
-                        itemCount: alerts.length,
+                        itemCount: alerts.length + 1,
                         itemBuilder: (context, index) {
-                          final rule = alerts[index];
+                          if (index == 0) {
+                            final preview = displayCfg.formatMessage(
+                              lead: 'RSI 1M > 55.2',
+                              latestPrice: 0.5935,
+                              prevDayClose: 0.5542,
+                              emaCtx: (isBullish: true, value: 0.5918),
+                              dailyRsi: 32.77,
+                              emaD1: (isBullish: true, value: 0.6196),
+                            );
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => showCustomizeAlertFormatSheet(context, ref),
+                              child: Container(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: const Color(0xFF99F6E4)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.dashboard_customize_outlined, size: 17, color: Color(0xFF0D9488)),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Custom Format (${displayCfg.emaTimeframe.label.toUpperCase()} EMA ${displayCfg.emaFastPeriod}/${displayCfg.emaSlowPeriod})',
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.bold,
+                                              color: Color(0xFF0F766E),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            preview,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontSize: 10.5, color: Color(0xFF475569)),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    const Text(
+                                      'Edit',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: Color(0xFF0D9488),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }
+                          final rule = alerts[index - 1];
                           final tfText = rule.type == TechnicalAlertType.price
                               ? 'LTP'
                               : (rule.requiredTimeframes.isNotEmpty

@@ -101,43 +101,100 @@ def _tv_num(val: float) -> str:
     return f"{val:.4f}"
 
 
-def _ema9_21(bars: list[Bar]) -> Optional[tuple[bool, float]]:
-    if len(bars) < 26:
+def _ema_cross_snap(
+    bars: list[Bar],
+    fast_period: int = 9,
+    slow_period: int = 21,
+) -> Optional[tuple[bool, float]]:
+    req = max(fast_period, slow_period) + 5
+    if len(bars) < req:
         return None
     closes = [b.close for b in bars]
-    e9 = compute_ema(closes, 9)
-    e21 = compute_ema(closes, 21)
-    if not e9 or not e21:
+    e_fast = compute_ema(closes, fast_period)
+    e_slow = compute_ema(closes, slow_period)
+    if not e_fast or not e_slow:
         return None
-    return (e9[0] >= e21[0], e9[0])
+    return (e_fast[0] >= e_slow[0], e_fast[0])
 
 
-def _tv_context_suffix(
+def normalize_alert_format(raw: Optional[dict[str, Any]]) -> dict[str, Any]:
+    cfg = raw if isinstance(raw, dict) else {}
+    tf = str(cfg.get("ema_timeframe") or "m3").strip()
+    if tf not in _TF_LABEL:
+        tf = "m3"
+    try:
+        fast_p = max(2, min(200, int(cfg.get("ema_fast_period") or 9)))
+    except (TypeError, ValueError):
+        fast_p = 9
+    try:
+        slow_p = max(3, min(400, int(cfg.get("ema_slow_period") or 21)))
+    except (TypeError, ValueError):
+        slow_p = 21
+    return {
+        "show_price": bool(cfg.get("show_price", True)),
+        "show_ema_context": bool(cfg.get("show_ema_context", True)),
+        "ema_timeframe": tf,
+        "ema_fast_period": fast_p,
+        "ema_slow_period": slow_p,
+        "show_ema_value": bool(cfg.get("show_ema_value", False)),
+        "show_daily_change": bool(cfg.get("show_daily_change", True)),
+        "show_daily_rsi": bool(cfg.get("show_daily_rsi", True)),
+        "show_daily_ema": bool(cfg.get("show_daily_ema", True)),
+    }
+
+
+def _fmt_ema_side(snap: tuple[bool, float], show_value: bool) -> str:
+    op = ">" if snap[0] else "<"
+    word = "Up" if snap[0] else "Dn"
+    if show_value:
+        return f"{op} {_tv_num(snap[1])} {word}"
+    return f"{op} {word}"
+
+
+def format_alert_message(
     *,
+    lead: str,
     latest_price: Optional[float],
     prev_day_close: Optional[float],
-    ema_3m: Optional[tuple[bool, float]],
+    ema_ctx: Optional[tuple[bool, float]],
     daily_rsi: Optional[float],
     ema_d1: Optional[tuple[bool, float]],
+    alert_format: Optional[dict[str, Any]] = None,
 ) -> str:
-    out = ""
-    if latest_price is not None and latest_price > 0:
-        out += f" at {_tv_num(latest_price)}"
-    if ema_3m is not None:
-        op3 = ">" if ema_3m[0] else "<"
-        out += f" EMA 3M {op3} {_tv_num(ema_3m[1])}"
-    if latest_price is not None and latest_price > 0 and prev_day_close is not None and prev_day_close > 0:
+    cfg = normalize_alert_format(alert_format)
+    show_val = cfg["show_ema_value"]
+    sections: list[str] = []
+
+    if cfg["show_price"] and latest_price is not None and latest_price > 0:
+        sections.append(f"at {_tv_num(latest_price)}")
+
+    mid = lead.strip()
+    if cfg["show_ema_context"] and ema_ctx is not None:
+        tf_up = _TF_LABEL.get(cfg["ema_timeframe"], "3m").upper()
+        mid = f"{mid} with EMA {tf_up} {_fmt_ema_side(ema_ctx, show_val)}"
+    if mid:
+        sections.append(mid)
+
+    daily_items: list[str] = []
+    if (
+        cfg["show_daily_change"]
+        and latest_price is not None
+        and latest_price > 0
+        and prev_day_close is not None
+        and prev_day_close > 0
+    ):
         pct = ((latest_price - prev_day_close) / prev_day_close) * 100.0
         if pct >= 0.05:
-            out += f" Up: {pct:.1f}%"
+            daily_items.append(f"D-Up: {pct:.1f}%")
         elif pct <= -0.05:
-            out += f" Dn: {abs(pct):.1f}%"
-    if daily_rsi is not None:
-        out += f" & D-RSI: {daily_rsi:.2f}"
-    if ema_d1 is not None:
-        opd = ">" if ema_d1[0] else "<"
-        out += f" & D-EMA {opd} {_tv_num(ema_d1[1])}"
-    return out
+            daily_items.append(f"D-Dn: {abs(pct):.1f}%")
+    if cfg["show_daily_rsi"] and daily_rsi is not None:
+        daily_items.append(f"D-RSI: {daily_rsi:.2f}")
+    if cfg["show_daily_ema"] and ema_d1 is not None:
+        daily_items.append(f"D-EMA {_fmt_ema_side(ema_d1, show_val)}")
+    if daily_items:
+        sections.append(" & ".join(daily_items))
+    return " || ".join(sections)
 
 
 async def _enrich_log_lazy(
@@ -150,8 +207,17 @@ async def _enrich_log_lazy(
     tok: Optional[str],
     latest_price: Optional[float],
     live_prev_close: Optional[float],
+    alert_format: Optional[dict[str, Any]] = None,
 ) -> None:
-    missing = [tf for tf in ("m3", "d1") if tf not in bars_by_tf]
+    cfg = normalize_alert_format(alert_format)
+    ema_tf = cfg["ema_timeframe"]
+    needed: list[str] = []
+    if cfg["show_ema_context"]:
+        needed.append(ema_tf)
+    if cfg["show_daily_change"] or cfg["show_daily_rsi"] or cfg["show_daily_ema"]:
+        if "d1" not in needed:
+            needed.append("d1")
+    missing = [tf for tf in needed if tf not in bars_by_tf]
     if missing:
         fetched = await asyncio.gather(
             *(hub.get_candles(sym, tf=tf, exchange=ex, token=tok or None) for tf in missing)
@@ -160,7 +226,7 @@ async def _enrich_log_lazy(
             bars_by_tf[tf] = bars
     if not lead:
         return
-    m3_bars = bars_by_tf.get("m3") or []
+    ema_bars = bars_by_tf.get(ema_tf) or []
     d1_bars = bars_by_tf.get("d1") or []
     prev_c = (
         live_prev_close
@@ -168,14 +234,17 @@ async def _enrich_log_lazy(
         else (d1_bars[-2].close if len(d1_bars) >= 2 else None)
     )
     d_rsi = compute_wilder_rsi([b.close for b in d1_bars], 14) if len(d1_bars) >= 22 else None
-    suffix = _tv_context_suffix(
+    fast_p = cfg["ema_fast_period"]
+    slow_p = cfg["ema_slow_period"]
+    log_obj["message"] = format_alert_message(
+        lead=lead,
         latest_price=latest_price,
         prev_day_close=prev_c,
-        ema_3m=_ema9_21(m3_bars),
+        ema_ctx=_ema_cross_snap(ema_bars, fast_p, slow_p),
         daily_rsi=d_rsi[0] if d_rsi else None,
-        ema_d1=_ema9_21(d1_bars),
+        ema_d1=_ema_cross_snap(d1_bars, fast_p, slow_p),
+        alert_format=cfg,
     )
-    log_obj["message"] = f"{lead}{suffix}"
 
 
 def evaluate_target(
@@ -190,6 +259,7 @@ def evaluate_target(
     prev_armed_locked: bool,
     is_group: bool,
     zero_fake_override: Optional[bool] = None,
+    alert_format: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     rtype = str(rule.get("type") or "rsi")
     condition = str(rule.get("condition") or "crossingDown")
@@ -237,7 +307,8 @@ def evaluate_target(
         if (live_ltp is not None and live_ltp > 0)
         else (primary_raw[-1].close if primary_raw else None)
     )
-    m3_bars_all = bars_by_tf.get("m3") or []
+    fmt_cfg = normalize_alert_format(alert_format)
+    ema_bars_all = bars_by_tf.get(fmt_cfg["ema_timeframe"]) or []
     d1_bars_all = bars_by_tf.get("d1") or []
     resolved_prev_close = (
         live_prev_close
@@ -245,13 +316,19 @@ def evaluate_target(
         else (d1_bars_all[-2].close if len(d1_bars_all) >= 2 else None)
     )
     d1_rsi_snap = compute_wilder_rsi([b.close for b in d1_bars_all], 14) if len(d1_bars_all) >= 22 else None
-    suffix = _tv_context_suffix(
-        latest_price=latest_price,
-        prev_day_close=resolved_prev_close,
-        ema_3m=_ema9_21(m3_bars_all),
-        daily_rsi=d1_rsi_snap[0] if d1_rsi_snap else None,
-        ema_d1=_ema9_21(d1_bars_all),
-    )
+    fast_p = fmt_cfg["ema_fast_period"]
+    slow_p = fmt_cfg["ema_slow_period"]
+
+    def _fmt_msg(lead: str) -> str:
+        return format_alert_message(
+            lead=lead,
+            latest_price=latest_price,
+            prev_day_close=resolved_prev_close,
+            ema_ctx=_ema_cross_snap(ema_bars_all, fast_p, slow_p),
+            daily_rsi=d1_rsi_snap[0] if d1_rsi_snap else None,
+            ema_d1=_ema_cross_snap(d1_bars_all, fast_p, slow_p),
+            alert_format=fmt_cfg,
+        )
 
     if rtype == "price":
         if latest_price is None or latest_price <= 0:
@@ -264,7 +341,7 @@ def evaluate_target(
         tf_up = _TF_LABEL.get(base_tf, "1m").upper()
         title = alert_title
         lead_msg = f"Price {tf_up} {_tv_cond_op(condition)} {_tv_num(target_val)}"
-        msg = f"{lead_msg}{suffix}"
+        msg = _fmt_msg(lead_msg)
 
     elif rtype == "rsi":
         bars = safe_bars(base_tf)
@@ -281,7 +358,7 @@ def evaluate_target(
         tf_up = _TF_LABEL.get(base_tf, "1m").upper()
         title = alert_title
         lead_msg = f"RSI {tf_up} {_tv_cond_op(condition)} {curr_rsi:.1f}"
-        msg = f"{lead_msg}{suffix}"
+        msg = _fmt_msg(lead_msg)
 
     elif rtype == "emaPrice":
         bars = safe_bars(base_tf)
@@ -300,7 +377,7 @@ def evaluate_target(
         tf_up = _TF_LABEL.get(base_tf, "1m").upper()
         title = alert_title
         lead_msg = f"Price {tf_up} {_tv_cond_op(condition)} EMA({ema_period})"
-        msg = f"{lead_msg}{suffix}"
+        msg = _fmt_msg(lead_msg)
 
     elif rtype == "emaCross":
         bars = safe_bars(base_tf)
@@ -319,7 +396,7 @@ def evaluate_target(
         tf_up = _TF_LABEL.get(base_tf, "1m").upper()
         title = alert_title
         lead_msg = f"EMA({ema_period}) {tf_up} {_tv_cond_op(condition)} EMA({ema_slow})"
-        msg = f"{lead_msg}{suffix}"
+        msg = _fmt_msg(lead_msg)
 
     elif rtype == "combo":
         checks: list[bool] = []
@@ -446,7 +523,7 @@ def evaluate_target(
             else (parts[0] if parts else "MTF Combo")
         )
         title = alert_title
-        msg = f"{lead_msg}{suffix}"
+        msg = _fmt_msg(lead_msg)
 
     if current_val is None:
         return {"matched": False, "next_armed_locked": prev_armed_locked}
@@ -560,6 +637,7 @@ class CentralAlertEngine:
         dev_id = str(dev["device_id"])
         market_hours_only = bool(dev.get("market_hours_only", True))
         zero_fake = bool(dev.get("zero_fake_guard_enabled", True))
+        alert_format = dev.get("alert_format")
         fcm_token = dev.get("fcm_token")
         rules = list(dev.get("alerts") or [])
         if not rules:
@@ -601,6 +679,7 @@ class CentralAlertEngine:
                     prev_armed_locked=bool(rule.get("is_armed_locked", False)),
                     is_group=False,
                     zero_fake_override=zero_fake,
+                    alert_format=alert_format,
                 )
                 if res.get("next_armed_locked") != rule.get("is_armed_locked"):
                     touched = True
@@ -625,6 +704,7 @@ class CentralAlertEngine:
                         tok,
                         q.ltp if q else None,
                         q.prev_close if q else None,
+                        alert_format=alert_format,
                     )
                     fired_logs.append(lg)
                     await self._dispatch_notification(fcm_token, dev_id, lg, ex, str(rule.get("timeframe") or "m1"))
@@ -668,6 +748,7 @@ class CentralAlertEngine:
                         prev_armed_locked=bool(grp_armed.get(sym, False)),
                         is_group=True,
                         zero_fake_override=zero_fake,
+                        alert_format=alert_format,
                     )
                     if res.get("matched") and res.get("log"):
                         await _enrich_log_lazy(
@@ -680,6 +761,7 @@ class CentralAlertEngine:
                             tok,
                             q.ltp if q else None,
                             q.prev_close if q else None,
+                            alert_format=alert_format,
                         )
                     return sym, ex, tok, res
 

@@ -311,6 +311,7 @@ class CentralServerClient {
     required List<TechnicalAlertRule> alerts,
     required List<StockGroup> groups,
     AngelOneConfig? angelConfig,
+    Map<String, dynamic>? alertFormat,
     Map<String, dynamic>? backupSnapshot,
   }) async {
     await ensureLoaded();
@@ -332,6 +333,7 @@ class CentralServerClient {
               'totpSecret': angelConfig.totpSecret,
               'isEnabled': angelConfig.isEnabled,
             },
+          'alert_format': ?alertFormat,
           'alerts': alerts.map((a) => a.toMap()).toList(),
           'groups': groups.map((g) => g.toMap()).toList(),
           'backup_snapshot': ?backupSnapshot,

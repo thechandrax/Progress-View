@@ -57,11 +57,13 @@ class TechnicalAlertService {
   static const String _kLocalPhoneScannerKey = 'progress_plus_local_phone_scanner_v1';
   static const String _kMarketHoursOnlyKey = 'progress_plus_tech_market_hours_only_v1';
   static const String _kZeroFakeGuardKey = 'progress_plus_tech_zero_fake_guard_v1';
+  static const String _kDisplayConfigKey = 'progress_plus_alert_display_config_v1';
   static const MethodChannel _systemChannel =
       MethodChannel('com.example.stock_tracker/system_notifications');
 
   final ValueNotifier<int> unreadTriggerCount = ValueNotifier<int>(0);
   final Map<String, ({List<Candle> candles, DateTime fetchedAt})> _slowCandleCache = {};
+  AlertDisplayConfig _cachedDisplayConfig = const AlertDisplayConfig();
   bool _isEvaluating = false;
 
   Future<List<StockGroup>> getGroups() async {
@@ -315,6 +317,34 @@ class TechnicalAlertService {
     await syncToNative(angelOne: angelOne);
   }
 
+  Future<AlertDisplayConfig> getDisplayConfig() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kDisplayConfigKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          _cachedDisplayConfig = AlertDisplayConfig.fromMap(Map<String, dynamic>.from(decoded));
+          return _cachedDisplayConfig;
+        }
+      }
+    } catch (_) {}
+    return _cachedDisplayConfig;
+  }
+
+  Future<void> saveDisplayConfig(
+    AlertDisplayConfig config, {
+    AngelOneService? angelOne,
+    bool syncRemote = true,
+  }) async {
+    _cachedDisplayConfig = config;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kDisplayConfigKey, jsonEncode(config.toMap()));
+    if (syncRemote) {
+      await syncToCentralServer(angelOne: angelOne);
+    }
+  }
+
   /// Merges cloud-triggered logs (from WebSocket or /api/v1/history) into local Alert History.
   Future<int> mergeCloudLogs(List<Map<String, dynamic>> rawLogs) async {
     if (rawLogs.isEmpty) return 0;
@@ -524,52 +554,19 @@ class TechnicalAlertService {
     }
   }
 
-  static String _tvNum(double val) {
-    final absVal = val.abs();
-    if (absVal >= 100) return val.toStringAsFixed(1);
-    if (absVal >= 1) return val.toStringAsFixed(2);
-    return val.toStringAsFixed(4);
-  }
+  static String _tvNum(double val) => AlertDisplayConfig.formatPriceNumber(val);
 
-  static ({bool isBullish, double value})? _ema921(List<Candle> candles) {
-    if (candles.length < 26) return null;
-    final e9 = TechnicalIndicators.computeEma(candles, period: 9);
-    final e21 = TechnicalIndicators.computeEma(candles, period: 21);
-    if (e9 == null || e21 == null) return null;
-    return (isBullish: e9.current >= e21.current, value: e9.current);
-  }
-
-  static String _tvContextSuffix({
-    double? latestPrice,
-    double? prevDayClose,
-    ({bool isBullish, double value})? ema3m,
-    double? dailyRsi,
-    ({bool isBullish, double value})? emaD1,
+  static ({bool isBullish, double value})? _emaCrossSnap(
+    List<Candle> candles, {
+    int fastPeriod = 9,
+    int slowPeriod = 21,
   }) {
-    final buf = StringBuffer();
-    if (latestPrice != null && latestPrice > 0) {
-      buf.write(' at ${_tvNum(latestPrice)}');
-    }
-    if (ema3m != null) {
-      final op3 = ema3m.isBullish ? '>' : '<';
-      buf.write(' EMA 3M $op3 ${_tvNum(ema3m.value)}');
-    }
-    if (latestPrice != null && latestPrice > 0 && prevDayClose != null && prevDayClose > 0) {
-      final pct = ((latestPrice - prevDayClose) / prevDayClose) * 100.0;
-      if (pct >= 0.05) {
-        buf.write(' Up: ${pct.toStringAsFixed(1)}%');
-      } else if (pct <= -0.05) {
-        buf.write(' Dn: ${pct.abs().toStringAsFixed(1)}%');
-      }
-    }
-    if (dailyRsi != null) {
-      buf.write(' & D-RSI: ${dailyRsi.toStringAsFixed(2)}');
-    }
-    if (emaD1 != null) {
-      final opd = emaD1.isBullish ? '>' : '<';
-      buf.write(' & D-EMA $opd ${_tvNum(emaD1.value)}');
-    }
-    return buf.toString();
+    final req = (fastPeriod > slowPeriod ? fastPeriod : slowPeriod) + 5;
+    if (candles.length < req) return null;
+    final eFast = TechnicalIndicators.computeEma(candles, period: fastPeriod);
+    final eSlow = TechnicalIndicators.computeEma(candles, period: slowPeriod);
+    if (eFast == null || eSlow == null) return null;
+    return (isBullish: eFast.current >= eSlow.current, value: eFast.current);
   }
 
   _EvalTargetOutcome _evaluateForSymbol({
@@ -580,6 +577,7 @@ class TechnicalAlertService {
     String? prevBarIso,
     double? prevLastValue,
     bool prevArmedLocked = false,
+    AlertDisplayConfig? displayConfig,
     DateTime? now,
   }) {
     if (rule.isGroupRule &&
@@ -618,7 +616,8 @@ class TechnicalAlertService {
     final alertTitle = 'Alert on $symbol';
     final currSym = rule.currencySymbol;
 
-    final m3ListAll = candlesByTf[AlertTimeframe.m3] ?? const [];
+    final cfg = displayConfig ?? _cachedDisplayConfig;
+    final emaCtxList = candlesByTf[cfg.emaTimeframe] ?? const [];
     final d1ListAll = candlesByTf[AlertTimeframe.d1] ?? const [];
     final rsiTfRaw = candlesByTf[rule.effectiveRsiTimeframe] ?? const [];
     final double? suffixLtp = latestPrice ??
@@ -640,13 +639,22 @@ class TechnicalAlertService {
     final double? dailyRsiVal = d1ListAll.length >= 22
         ? TechnicalIndicators.computeWilderRsi(d1ListAll, period: 14)?.current
         : null;
-    final suffix = _tvContextSuffix(
-      latestPrice: suffixLtp,
-      prevDayClose: resolvedPrevDayClose,
-      ema3m: _ema921(m3ListAll),
-      dailyRsi: dailyRsiVal,
-      emaD1: _ema921(d1ListAll),
-    );
+    String formatWithCfg(String lead) => cfg.formatMessage(
+          lead: lead,
+          latestPrice: suffixLtp,
+          prevDayClose: resolvedPrevDayClose,
+          emaCtx: _emaCrossSnap(
+            emaCtxList,
+            fastPeriod: cfg.emaFastPeriod,
+            slowPeriod: cfg.emaSlowPeriod,
+          ),
+          dailyRsi: dailyRsiVal,
+          emaD1: _emaCrossSnap(
+            d1ListAll,
+            fastPeriod: cfg.emaFastPeriod,
+            slowPeriod: cfg.emaSlowPeriod,
+          ),
+        );
 
     if (rule.type == TechnicalAlertType.price) {
       if (latestPrice == null || latestPrice <= 0) {
@@ -673,7 +681,7 @@ class TechnicalAlertService {
         target: rule.targetValue,
       );
       title = alertTitle;
-      msg = 'Price ${rule.timeframe.label.toUpperCase()} ${_tvCondOp(rule.condition)} ${_tvNum(rule.targetValue)}$suffix';
+      msg = formatWithCfg('Price ${rule.timeframe.label.toUpperCase()} ${_tvCondOp(rule.condition)} ${_tvNum(rule.targetValue)}');
     } else if (rule.type == TechnicalAlertType.rsi) {
       final cList = confirmedFor(rule.timeframe);
       if (cList == null) return _EvalTargetOutcome(matched: false, nextArmedLocked: prevArmedLocked);
@@ -696,7 +704,7 @@ class TechnicalAlertService {
       barIso = block.barIso;
       matched = block.ok;
       title = alertTitle;
-      msg = 'RSI ${rule.timeframe.label.toUpperCase()} ${_tvCondOp(rule.condition)} ${block.value.toStringAsFixed(1)}$suffix';
+      msg = formatWithCfg('RSI ${rule.timeframe.label.toUpperCase()} ${_tvCondOp(rule.condition)} ${block.value.toStringAsFixed(1)}');
     } else if (rule.type == TechnicalAlertType.emaPrice) {
       final cList = confirmedFor(rule.timeframe);
       if (cList == null) return _EvalTargetOutcome(matched: false, nextArmedLocked: prevArmedLocked);
@@ -719,7 +727,7 @@ class TechnicalAlertService {
       barIso = block.barIso;
       matched = block.ok;
       title = alertTitle;
-      msg = 'Price ${rule.timeframe.label.toUpperCase()} ${_tvCondOp(rule.condition)} EMA(${rule.emaPeriod})$suffix';
+      msg = formatWithCfg('Price ${rule.timeframe.label.toUpperCase()} ${_tvCondOp(rule.condition)} EMA(${rule.emaPeriod})');
     } else if (rule.type == TechnicalAlertType.emaCross) {
       final cList = confirmedFor(rule.timeframe);
       if (cList == null) return _EvalTargetOutcome(matched: false, nextArmedLocked: prevArmedLocked);
@@ -741,7 +749,7 @@ class TechnicalAlertService {
       barIso = block.barIso;
       matched = block.ok;
       title = alertTitle;
-      msg = 'EMA(${rule.emaPeriod}) ${rule.timeframe.label.toUpperCase()} ${_tvCondOp(rule.condition)} EMA(${rule.emaSlowPeriod})$suffix';
+      msg = formatWithCfg('EMA(${rule.emaPeriod}) ${rule.timeframe.label.toUpperCase()} ${_tvCondOp(rule.condition)} EMA(${rule.emaSlowPeriod})');
     } else if (rule.type == TechnicalAlertType.combo) {
       final activeChecks = <bool>[];
       final detailParts = <String>[];
@@ -913,7 +921,7 @@ class TechnicalAlertService {
           ? 'RSI ${rule.effectiveRsiTimeframe.label.toUpperCase()} ${_tvCondOp(rule.rsiCondition)} ${fastRsiCurr.toStringAsFixed(1)}'
           : (detailParts.isNotEmpty ? detailParts.first : 'MTF Combo');
       title = alertTitle;
-      msg = '$primaryLead$suffix';
+      msg = formatWithCfg(primaryLead);
     }
 
     if (displayVal == null) {
@@ -981,6 +989,7 @@ class TechnicalAlertService {
     Map<AlertTimeframe, List<Candle>>? candlesByTimeframe,
     Quote? liveQuote,
     String sourceLabel = 'Live Monitor',
+    AlertDisplayConfig? displayConfig,
     DateTime? now,
   }) {
     if (!rule.enabled) {
@@ -996,6 +1005,7 @@ class TechnicalAlertService {
       prevBarIso: rule.lastEvaluatedBarIso,
       prevLastValue: rule.lastEvaluatedValue,
       prevArmedLocked: rule.isArmedLocked,
+      displayConfig: displayConfig,
       now: now,
     );
 
@@ -1144,9 +1154,15 @@ class TechnicalAlertService {
     String? tok,
     Map<AlertTimeframe, List<Candle>> candlesByTf,
     Map<String, List<Candle>> cycleCandleCache,
+    AlertDisplayConfig displayCfg,
   ) async {
     final futures = <Future<void>>[];
-    for (final tf in const [AlertTimeframe.m3, AlertTimeframe.d1]) {
+    final needed = <AlertTimeframe>{
+      if (displayCfg.showEmaContext) displayCfg.emaTimeframe,
+      if (displayCfg.showDailyChange || displayCfg.showDailyRsi || displayCfg.showDailyEma)
+        AlertTimeframe.d1,
+    };
+    for (final tf in needed) {
       if (candlesByTf[tf] != null && candlesByTf[tf]!.isNotEmpty) continue;
       futures.add(
         _fetchCandlesCached(
@@ -1187,6 +1203,7 @@ class TechnicalAlertService {
       final activeRules = rules.where((r) => r.enabled).toList();
       if (activeRules.isEmpty) return [];
 
+      final displayCfg = await getDisplayConfig();
       final cycleCandleCache = <String, List<Candle>>{};
       final now = DateTime.now();
 
@@ -1280,11 +1297,16 @@ class TechnicalAlertService {
             candlesByTimeframe: candlesByTf,
             liveQuote: q,
             sourceLabel: 'Progress View',
+            displayConfig: displayCfg,
             now: now,
           );
           if (outcome.triggerLog != null &&
-              (!candlesByTf.containsKey(AlertTimeframe.m3) ||
-                  !candlesByTf.containsKey(AlertTimeframe.d1))) {
+              ((displayCfg.showEmaContext &&
+                      (candlesByTf[displayCfg.emaTimeframe]?.isEmpty ?? true)) ||
+                  ((displayCfg.showDailyChange ||
+                          displayCfg.showDailyRsi ||
+                          displayCfg.showDailyEma) &&
+                      (candlesByTf[AlertTimeframe.d1]?.isEmpty ?? true)))) {
             await _enrichLocalCandlesOnMatch(
               priceService,
               rule.symbol,
@@ -1292,6 +1314,7 @@ class TechnicalAlertService {
               rule.angelToken,
               candlesByTf,
               cycleCandleCache,
+              displayCfg,
             );
             final fullRes = _evaluateForSymbol(
               symbol: rule.symbol,
@@ -1301,6 +1324,7 @@ class TechnicalAlertService {
               prevBarIso: rule.lastEvaluatedBarIso,
               prevLastValue: rule.lastEvaluatedValue,
               prevArmedLocked: rule.isArmedLocked,
+              displayConfig: displayCfg,
               now: now,
             );
             if (fullRes.message != null) {
@@ -1410,13 +1434,18 @@ class TechnicalAlertService {
               prevBarIso: newGroupBars[sym],
               prevLastValue: newGroupVals[sym],
               prevArmedLocked: newArmedFlags[sym] ?? false,
+              displayConfig: displayCfg,
               now: now,
             );
 
             if (res.matched &&
                 res.displayValue != null &&
-                (!symCandles.containsKey(AlertTimeframe.m3) ||
-                    !symCandles.containsKey(AlertTimeframe.d1))) {
+                ((displayCfg.showEmaContext &&
+                        (symCandles[displayCfg.emaTimeframe]?.isEmpty ?? true)) ||
+                    ((displayCfg.showDailyChange ||
+                            displayCfg.showDailyRsi ||
+                            displayCfg.showDailyEma) &&
+                        (symCandles[AlertTimeframe.d1]?.isEmpty ?? true)))) {
               await _enrichLocalCandlesOnMatch(
                 priceService,
                 sym,
@@ -1424,6 +1453,7 @@ class TechnicalAlertService {
                 tok,
                 symCandles,
                 cycleCandleCache,
+                displayCfg,
               );
               res = _evaluateForSymbol(
                 symbol: sym,
@@ -1433,6 +1463,7 @@ class TechnicalAlertService {
                 prevBarIso: newGroupBars[sym],
                 prevLastValue: newGroupVals[sym],
                 prevArmedLocked: newArmedFlags[sym] ?? false,
+                displayConfig: displayCfg,
                 now: now,
               );
             }
@@ -1583,6 +1614,7 @@ class TechnicalAlertService {
     final bgEnabled = await isBackgroundMonitorEnabled();
     final marketHoursOnly = await isMarketHoursOnly();
     final zeroFakeGuard = await isZeroFakeGuardEnabled();
+    final displayCfg = await getDisplayConfig();
     final svc = angelOne ?? AngelOneService();
     await svc.loadConfigFromPrefs();
     return CentralServerClient.instance.syncState(
@@ -1592,6 +1624,7 @@ class TechnicalAlertService {
       alerts: list,
       groups: groups,
       angelConfig: svc.config,
+      alertFormat: displayCfg.toMap(),
       backupSnapshot: backupSnapshot,
     );
   }
@@ -1610,6 +1643,10 @@ class TechnicalAlertService {
     }
     if (data['zero_fake_guard_enabled'] is bool) {
       await prefs.setBool(_kZeroFakeGuardKey, data['zero_fake_guard_enabled'] as bool);
+    }
+    if (data['alert_format'] is Map) {
+      final cfg = AlertDisplayConfig.fromMap(Map<String, dynamic>.from(data['alert_format'] as Map));
+      await saveDisplayConfig(cfg, syncRemote: false);
     }
     if (data['groups'] is List) {
       final grps = (data['groups'] as List)

@@ -635,3 +635,154 @@ class AlertTriggerLog {
     );
   }
 }
+
+/// User-customizable notification display format and EMA cross context settings.
+class AlertDisplayConfig {
+  final bool showPrice;
+  final bool showEmaContext;
+  final AlertTimeframe emaTimeframe;
+  final int emaFastPeriod;
+  final int emaSlowPeriod;
+  final bool showEmaValue;
+  final bool showDailyChange;
+  final bool showDailyRsi;
+  final bool showDailyEma;
+
+  const AlertDisplayConfig({
+    this.showPrice = true,
+    this.showEmaContext = true,
+    this.emaTimeframe = AlertTimeframe.m3,
+    this.emaFastPeriod = 9,
+    this.emaSlowPeriod = 21,
+    this.showEmaValue = false,
+    this.showDailyChange = true,
+    this.showDailyRsi = true,
+    this.showDailyEma = true,
+  });
+
+  static String formatPriceNumber(double val) {
+    final absVal = val.abs();
+    if (absVal >= 100) return val.toStringAsFixed(1);
+    if (absVal >= 1) return val.toStringAsFixed(2);
+    return val.toStringAsFixed(4);
+  }
+
+  static AlertTimeframe _tfFromName(String? raw) {
+    for (final tf in AlertTimeframe.values) {
+      if (tf.name == raw) return tf;
+    }
+    return AlertTimeframe.m3;
+  }
+
+  AlertDisplayConfig copyWith({
+    bool? showPrice,
+    bool? showEmaContext,
+    AlertTimeframe? emaTimeframe,
+    int? emaFastPeriod,
+    int? emaSlowPeriod,
+    bool? showEmaValue,
+    bool? showDailyChange,
+    bool? showDailyRsi,
+    bool? showDailyEma,
+  }) {
+    return AlertDisplayConfig(
+      showPrice: showPrice ?? this.showPrice,
+      showEmaContext: showEmaContext ?? this.showEmaContext,
+      emaTimeframe: emaTimeframe ?? this.emaTimeframe,
+      emaFastPeriod: emaFastPeriod ?? this.emaFastPeriod,
+      emaSlowPeriod: emaSlowPeriod ?? this.emaSlowPeriod,
+      showEmaValue: showEmaValue ?? this.showEmaValue,
+      showDailyChange: showDailyChange ?? this.showDailyChange,
+      showDailyRsi: showDailyRsi ?? this.showDailyRsi,
+      showDailyEma: showDailyEma ?? this.showDailyEma,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'show_price': showPrice,
+      'show_ema_context': showEmaContext,
+      'ema_timeframe': emaTimeframe.name,
+      'ema_fast_period': emaFastPeriod,
+      'ema_slow_period': emaSlowPeriod,
+      'show_ema_value': showEmaValue,
+      'show_daily_change': showDailyChange,
+      'show_daily_rsi': showDailyRsi,
+      'show_daily_ema': showDailyEma,
+    };
+  }
+
+  factory AlertDisplayConfig.fromMap(Map<String, dynamic>? map) {
+    if (map == null) return const AlertDisplayConfig();
+    final fast = (map['ema_fast_period'] as num?)?.toInt() ?? 9;
+    final slow = (map['ema_slow_period'] as num?)?.toInt() ?? 21;
+    return AlertDisplayConfig(
+      showPrice: map['show_price'] as bool? ?? true,
+      showEmaContext: map['show_ema_context'] as bool? ?? true,
+      emaTimeframe: _tfFromName(map['ema_timeframe']?.toString()),
+      emaFastPeriod: fast.clamp(2, 200),
+      emaSlowPeriod: slow.clamp(3, 400),
+      showEmaValue: map['show_ema_value'] as bool? ?? false,
+      showDailyChange: map['show_daily_change'] as bool? ?? true,
+      showDailyRsi: map['show_daily_rsi'] as bool? ?? true,
+      showDailyEma: map['show_daily_ema'] as bool? ?? true,
+    );
+  }
+
+  String _formatEmaSide(({bool isBullish, double value}) snap) {
+    final op = snap.isBullish ? '>' : '<';
+    final word = snap.isBullish ? 'Up' : 'Dn';
+    if (showEmaValue) {
+      return '$op ${formatPriceNumber(snap.value)} $word';
+    }
+    return '$op $word';
+  }
+
+  /// Formats an alert notification body dynamically using the user's configured blocks.
+  String formatMessage({
+    required String lead,
+    double? latestPrice,
+    double? prevDayClose,
+    ({bool isBullish, double value})? emaCtx,
+    double? dailyRsi,
+    ({bool isBullish, double value})? emaD1,
+  }) {
+    final sections = <String>[];
+    if (showPrice && latestPrice != null && latestPrice > 0) {
+      sections.add('at ${formatPriceNumber(latestPrice)}');
+    }
+
+    var mid = lead.trim();
+    if (showEmaContext && emaCtx != null) {
+      final tfLabel = emaTimeframe.label.toUpperCase();
+      mid = '$mid with EMA $tfLabel ${_formatEmaSide(emaCtx)}';
+    }
+    if (mid.isNotEmpty) {
+      sections.add(mid);
+    }
+
+    final dailyItems = <String>[];
+    if (showDailyChange &&
+        latestPrice != null &&
+        latestPrice > 0 &&
+        prevDayClose != null &&
+        prevDayClose > 0) {
+      final pct = ((latestPrice - prevDayClose) / prevDayClose) * 100.0;
+      if (pct >= 0.05) {
+        dailyItems.add('D-Up: ${pct.toStringAsFixed(1)}%');
+      } else if (pct <= -0.05) {
+        dailyItems.add('D-Dn: ${pct.abs().toStringAsFixed(1)}%');
+      }
+    }
+    if (showDailyRsi && dailyRsi != null) {
+      dailyItems.add('D-RSI: ${dailyRsi.toStringAsFixed(2)}');
+    }
+    if (showDailyEma && emaD1 != null) {
+      dailyItems.add('D-EMA ${_formatEmaSide(emaD1)}');
+    }
+    if (dailyItems.isNotEmpty) {
+      sections.add(dailyItems.join(' & '));
+    }
+    return sections.join(' || ');
+  }
+}

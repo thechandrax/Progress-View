@@ -23,6 +23,7 @@ class SyncDeviceRequest(BaseModel):
     market_hours_only: bool = True
     zero_fake_guard_enabled: bool = True
     angel_config: Optional[AngelConfigPayload] = None
+    alert_format: Optional[dict[str, Any]] = None
     alerts: list[dict[str, Any]] = Field(default_factory=list)
     groups: list[dict[str, Any]] = Field(default_factory=list)
     backup_snapshot: Optional[dict[str, Any]] = None

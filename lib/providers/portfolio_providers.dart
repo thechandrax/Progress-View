@@ -364,6 +364,10 @@ final technicalAlertHistoryProvider = FutureProvider<List<AlertTriggerLog>>((ref
   return ref.watch(technicalAlertServiceProvider).getHistory();
 });
 
+final alertDisplayConfigProvider = FutureProvider<AlertDisplayConfig>((ref) async {
+  return ref.watch(technicalAlertServiceProvider).getDisplayConfig();
+});
+
 final technicalBgMonitorEnabledProvider = FutureProvider<bool>((ref) async {
   return ref.watch(technicalAlertServiceProvider).isBackgroundMonitorEnabled();
 });

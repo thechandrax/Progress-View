@@ -10,7 +10,7 @@ from typing import Any, Optional
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
-from .alert_engine import CentralAlertEngine
+from .alert_engine import CentralAlertEngine, format_alert_message
 from .config import ServerSettings, load_settings
 from .feeds.market_hub import CentralMarketHub
 from .models import RegisterFcmTokenRequest, SyncDeviceRequest
@@ -250,6 +250,7 @@ def create_app(
             "bg_monitor_enabled": dev.get("bg_monitor_enabled", True),
             "market_hours_only": dev.get("market_hours_only", True),
             "zero_fake_guard_enabled": dev.get("zero_fake_guard_enabled", True),
+            "alert_format": dev.get("alert_format"),
             "alerts": dev.get("alerts") or [],
             "groups": dev.get("groups") or [],
             "history": hist,
@@ -280,11 +281,19 @@ def create_app(
 
         dev_id = str(target["device_id"])
         fcm_token = target.get("fcm_token")
-        title = "Alert on BTCUSDT"
-        body = "RSI 1M > 57.2 at 45000.0 EMA 3M > 44920.0 Up: 0.9% & D-RSI: 54.12 & D-EMA > 44210.5"
+        title = "Alert on SUIUSDT"
+        body = format_alert_message(
+            lead="RSI 1M > 55.2",
+            latest_price=0.5935,
+            prev_day_close=0.5542,
+            ema_ctx=(True, 0.5918),
+            daily_rsi=32.77,
+            ema_d1=(True, 0.6196),
+            alert_format=target.get("alert_format"),
+        )
         log_obj = {
             "id": "test_push",
-            "symbol": "BTCUSDT",
+            "symbol": "SUIUSDT",
             "exchange": "CRYPTO",
             "timeframe": "m1",
             "title": title,
@@ -296,7 +305,7 @@ def create_app(
             fcm_token,
             title=title,
             body=body,
-            symbol="BTCUSDT",
+            symbol="SUIUSDT",
             exchange="CRYPTO",
             timeframe="m1",
         )

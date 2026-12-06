@@ -413,7 +413,7 @@ void main() {
       );
       expect(outcome.triggerLog, isNotNull);
       expect(outcome.triggerLog!.title, 'Alert on BTCUSDT');
-      expect(outcome.triggerLog!.message, contains('at 50800.0 Up: 1.6%'));
+      expect(outcome.triggerLog!.message, 'at 50800.0 || Price 1M > 50500.0 || D-Up: 1.6%');
 
       final usRule = TechnicalAlertRule(
         id: 'us_1',
@@ -1255,5 +1255,52 @@ void main() {
 
     // Reset back to disabled after test
     await CentralServerClient.instance.saveSettings(enabled: false, url: '');
+  });
+
+  test('AlertDisplayConfig formats Up/Dn cleanly and persists custom preferences', () async {
+    const defCfg = AlertDisplayConfig();
+    final upMsg = defCfg.formatMessage(
+      lead: 'RSI 1M > 55.2',
+      latestPrice: 0.5935,
+      prevDayClose: 0.5542,
+      emaCtx: (isBullish: true, value: 0.5918),
+      dailyRsi: 32.77,
+      emaD1: (isBullish: true, value: 0.6196),
+    );
+    expect(
+      upMsg,
+      'at 0.5935 || RSI 1M > 55.2 with EMA 3M > Up || D-Up: 7.1% & D-RSI: 32.77 & D-EMA > Up',
+    );
+
+    final dnMsg = defCfg.formatMessage(
+      lead: 'RSI 1M < 43.0',
+      latestPrice: 0.0479,
+      prevDayClose: 0.0490,
+      emaCtx: (isBullish: false, value: 0.0485),
+      dailyRsi: 28.40,
+      emaD1: (isBullish: false, value: 0.0510),
+    );
+    expect(
+      dnMsg,
+      'at 0.0479 || RSI 1M < 43.0 with EMA 3M < Dn || D-Dn: 2.2% & D-RSI: 28.40 & D-EMA < Dn',
+    );
+
+    final custom = defCfg.copyWith(
+      emaTimeframe: AlertTimeframe.m5,
+      emaFastPeriod: 12,
+      emaSlowPeriod: 26,
+      showEmaValue: true,
+      showDailyEma: false,
+    );
+    await TechnicalAlertService.instance.saveDisplayConfig(custom, syncRemote: false);
+    final loaded = await TechnicalAlertService.instance.getDisplayConfig();
+    expect(loaded.emaTimeframe, AlertTimeframe.m5);
+    expect(loaded.emaFastPeriod, 12);
+    expect(loaded.emaSlowPeriod, 26);
+    expect(loaded.showEmaValue, isTrue);
+    expect(loaded.showDailyEma, isFalse);
+
+    // Restore default
+    await TechnicalAlertService.instance.saveDisplayConfig(defCfg, syncRemote: false);
   });
 }

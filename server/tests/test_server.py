@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from fastapi.testclient import TestClient
 
-from server.alert_engine import evaluate_target
+from server.alert_engine import evaluate_target, format_alert_message
 from server.config import ServerSettings
 from server.indicators import Bar, compute_wilder_rsi
 from server.main import create_app
@@ -246,10 +246,12 @@ def test_fastapi_sync_quotes_candles_and_alert_trigger(tmp_path: Path) -> None:
         assert chk.json()["triggered_count"] == 1
         assert chk.json()["triggered"][0]["symbol"] == "BTCUSDT"
         assert chk.json()["triggered"][0]["title"] == "Alert on BTCUSDT"
-        assert "at 50500.0" in chk.json()["triggered"][0]["message"]
-        assert "EMA 3M" in chk.json()["triggered"][0]["message"]
-        assert "D-RSI:" in chk.json()["triggered"][0]["message"]
-        assert "D-EMA" in chk.json()["triggered"][0]["message"]
+        msg = chk.json()["triggered"][0]["message"]
+        assert msg.startswith("at 50500.0 || ")
+        assert "with EMA 3M > Up" in msg
+        assert "D-Up:" in msg
+        assert "D-RSI:" in msg
+        assert "D-EMA > Up" in msg
 
         pulled = client.get("/api/v1/sync/dev_test_1")
         assert pulled.status_code == 200
@@ -273,3 +275,40 @@ def test_fastapi_sync_quotes_candles_and_alert_trigger(tmp_path: Path) -> None:
         assert test_push.json()["ok"] is True
         assert test_push.json()["ws_sent"] is True
         assert test_push.json()["has_fcm_token"] is True
+
+
+def test_format_alert_message_up_down_and_custom_config() -> None:
+    up_msg = format_alert_message(
+        lead="RSI 1M > 55.2",
+        latest_price=0.5935,
+        prev_day_close=0.5542,
+        ema_ctx=(True, 0.5918),
+        daily_rsi=32.77,
+        ema_d1=(True, 0.6196),
+    )
+    assert up_msg == "at 0.5935 || RSI 1M > 55.2 with EMA 3M > Up || D-Up: 7.1% & D-RSI: 32.77 & D-EMA > Up"
+
+    dn_msg = format_alert_message(
+        lead="RSI 1M < 43.0",
+        latest_price=0.0479,
+        prev_day_close=0.0490,
+        ema_ctx=(False, 0.0485),
+        daily_rsi=28.40,
+        ema_d1=(False, 0.0510),
+    )
+    assert dn_msg == "at 0.0479 || RSI 1M < 43.0 with EMA 3M < Dn || D-Dn: 2.2% & D-RSI: 28.40 & D-EMA < Dn"
+
+    custom_msg = format_alert_message(
+        lead="RSI 5M > 60.0",
+        latest_price=125.0,
+        prev_day_close=120.0,
+        ema_ctx=(True, 124.5),
+        daily_rsi=45.0,
+        ema_d1=(False, 130.0),
+        alert_format={
+            "ema_timeframe": "m5",
+            "show_ema_value": True,
+            "show_daily_ema": False,
+        },
+    )
+    assert custom_msg == "at 125.0 || RSI 5M > 60.0 with EMA 5M > 124.5 Up || D-Up: 4.2% & D-RSI: 45.00"

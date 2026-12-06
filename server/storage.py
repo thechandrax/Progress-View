@@ -63,9 +63,12 @@ class ServerStorage:
     def _unpack_supabase_device(row: dict[str, Any]) -> dict[str, Any]:
         merged = dict(row)
         snap = merged.get("backup_snapshot")
-        if isinstance(snap, dict) and isinstance(snap.get("_angel_config"), dict):
-            merged["angel_config"] = snap["_angel_config"]
-            clean_snap = {k: v for k, v in snap.items() if k != "_angel_config"}
+        if isinstance(snap, dict):
+            clean_snap = dict(snap)
+            if isinstance(clean_snap.get("_angel_config"), dict):
+                merged["angel_config"] = clean_snap.pop("_angel_config")
+            if isinstance(clean_snap.get("_alert_format"), dict):
+                merged["alert_format"] = clean_snap.pop("_alert_format")
             merged["backup_snapshot"] = clean_snap or None
         return merged
 
@@ -94,6 +97,8 @@ class ServerStorage:
                                 if isinstance(existing, dict):
                                     if existing.get("angel_config") and not merged.get("angel_config"):
                                         merged["angel_config"] = existing.get("angel_config")
+                                    if existing.get("alert_format") and not merged.get("alert_format"):
+                                        merged["alert_format"] = existing.get("alert_format")
                                     if existing.get("fcm_token") and not merged.get("fcm_token"):
                                         merged["fcm_token"] = existing.get("fcm_token")
                                 self._state["devices"][dev_id] = merged
@@ -136,6 +141,7 @@ class ServerStorage:
             "market_hours_only": bool(payload.get("market_hours_only", True)),
             "zero_fake_guard_enabled": bool(payload.get("zero_fake_guard_enabled", True)),
             "angel_config": payload.get("angel_config"),
+            "alert_format": payload.get("alert_format"),
             "alerts": list(payload.get("alerts") or []),
             "groups": list(payload.get("groups") or []),
             "backup_snapshot": payload.get("backup_snapshot"),
@@ -146,6 +152,8 @@ class ServerStorage:
             existing = self._state["devices"].get(device_id)
             if record["backup_snapshot"] is None and isinstance(existing, dict):
                 record["backup_snapshot"] = existing.get("backup_snapshot")
+            if record["alert_format"] is None and isinstance(existing, dict):
+                record["alert_format"] = existing.get("alert_format")
             if not record["fcm_token"] and isinstance(existing, dict):
                 record["fcm_token"] = existing.get("fcm_token")
             self._state["devices"][device_id] = record
@@ -255,6 +263,9 @@ class ServerStorage:
             and all(str(angel_cfg.get(k) or "").strip() for k in ("apiKey", "clientId", "password", "totpSecret"))
         ):
             snap_payload = {**(snap_payload or {}), "_angel_config": angel_cfg}
+        alert_fmt = record.get("alert_format")
+        if isinstance(alert_fmt, dict) and alert_fmt:
+            snap_payload = {**(snap_payload or {}), "_alert_format": alert_fmt}
 
         body = {
             "device_id": record["device_id"],
