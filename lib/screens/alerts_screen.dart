@@ -39,29 +39,27 @@ List<String> _parseBulkSymbols(String raw) {
 }
 
 String toProperCaseGroupName(String raw) {
-  final words = raw.trim().split(RegExp(r'\s+'));
-  return words
-      .where((w) => w.isNotEmpty)
-      .map((w) => w[0].toUpperCase() + (w.length > 1 ? w.substring(1).toLowerCase() : ''))
-      .join(' ');
+  final words = raw.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+  if (words.isEmpty) return '';
+  final joined = words.join(' ');
+  return joined[0].toUpperCase() + joined.substring(1);
 }
 
-/// Formats each word in a group name into Proper Case as the user types.
+/// Capitalizes the first character of the group name while preserving all subsequent user casing (e.g. ALL CAPS).
 class ProperCaseTextFormatter extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
     final text = newValue.text;
     if (text.isEmpty) return newValue;
     final buf = StringBuffer();
-    bool startOfWord = true;
+    bool seenFirstChar = false;
     for (int i = 0; i < text.length; i++) {
       final ch = text[i];
-      if (RegExp(r'\s').hasMatch(ch)) {
-        buf.write(ch);
-        startOfWord = true;
+      if (!seenFirstChar && !RegExp(r'\s').hasMatch(ch)) {
+        buf.write(ch.toUpperCase());
+        seenFirstChar = true;
       } else {
-        buf.write(startOfWord ? ch.toUpperCase() : ch.toLowerCase());
-        startOfWord = false;
+        buf.write(ch);
       }
     }
     final formatted = buf.toString();
@@ -398,10 +396,10 @@ class _ManageStockGroupScreenState extends ConsumerState<ManageStockGroupScreen>
           ),
           const SizedBox(height: 12),
 
-          // Mandatory Group Name (auto Proper Case)
+          // Mandatory Group Name (first letter capital, preserves ALL CAPS or custom casing)
           TextField(
             controller: _nameCtrl,
-            textCapitalization: TextCapitalization.words,
+            textCapitalization: TextCapitalization.sentences,
             inputFormatters: [ProperCaseTextFormatter()],
             onChanged: (_) {
               if (_nameError != null) setState(() => _nameError = null);
@@ -3534,34 +3532,9 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
 
                     return Column(
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
-                          child: SizedBox(
-                            width: double.infinity,
-                            child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                backgroundColor: const Color(0xFFEEF2FF),
-                                foregroundColor: const Color(0xFF3730A3),
-                                side: const BorderSide(color: Color(0xFFC7D2FE)),
-                                padding: const EdgeInsets.symmetric(vertical: 10),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              ),
-                              icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
-                              label: const Text(
-                                'Create Stock Group',
-                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                              ),
-                              onPressed: () => showManageStockGroupSheet(
-                                context,
-                                ref,
-                                initialExchange: _groupMarketFilter == 'ALL' ? null : _groupMarketFilter,
-                              ),
-                            ),
-                          ),
-                        ),
                         // Separate market filter strip (All | Indian Stocks | Crypto | US Stocks)
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+                          padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
                           child: SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             child: Row(

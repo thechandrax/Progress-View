@@ -1002,9 +1002,10 @@ void main() {
     expect((await svc.getGroups()).length, 1);
   });
 
-  testWidgets('ManageStockGroupScreen opens full-screen with Proper Case name, dynamic market hints, and separated Groups tab', (WidgetTester tester) async {
+  testWidgets('ManageStockGroupScreen opens full-screen with first-letter capital and ALL CAPS support, dynamic market hints, and separated Groups tab', (WidgetTester tester) async {
     expect(toProperCaseGroupName('nm'), 'Nm');
-    expect(toProperCaseGroupName('crypto swing 1'), 'Crypto Swing 1');
+    expect(toProperCaseGroupName('MTF A'), 'MTF A');
+    expect(toProperCaseGroupName('crypto swing 1'), 'Crypto swing 1');
 
     final svc = TechnicalAlertService.instance;
     await svc.upsertGroup(
@@ -1065,6 +1066,7 @@ void main() {
     expect(find.text('Edit'), findsWidgets);
     expect(find.text('Set MTF Alert'), findsNothing);
     expect(find.text('Edit / Stocks'), findsNothing);
+    expect(find.text('Create Stock Group'), findsNothing);
 
     // Open full-screen ManageStockGroupScreen via AppBar group icon
     await tester.tap(find.byIcon(Icons.workspaces_outlined));
@@ -1093,10 +1095,13 @@ void main() {
     expect(find.text('Search US Stock'), findsOneWidget);
     expect(find.text('No US Stocks Added Yet. Search US Stock or Quick-Add Above.'), findsOneWidget);
 
-    // Proper Case live formatting
+    // First-letter capital + preserves ALL CAPS
     await tester.enterText(find.byType(TextField).first, 'nm test');
     await tester.pump();
-    expect(find.text('Nm Test'), findsOneWidget);
+    expect(find.text('Nm test'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'MTF A');
+    await tester.pump();
+    expect(find.text('MTF A'), findsOneWidget);
   });
 
   test('Continuous Cross & Reset cycle works endlessly for Price 45 and RSI Crossing Up 60', () {
