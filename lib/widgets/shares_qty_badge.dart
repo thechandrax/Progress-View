@@ -28,12 +28,12 @@ class SharesQtyBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.layers_outlined, size: compact ? 11 : 11.5, color: color),
-          const SizedBox(width: 3),
+          Icon(Icons.layers_outlined, size: compact ? 12 : 13, color: color),
+          const SizedBox(width: 3.5),
           Text(
             '$qty',
             style: TextStyle(
-              fontSize: compact ? 10.5 : 11,
+              fontSize: compact ? 11.5 : 12.5,
               fontWeight: FontWeight.bold,
               color: color,
             ),

@@ -2793,7 +2793,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     final y = dt.year;
     final h = dt.hour.toString().padLeft(2, '0');
     final min = dt.minute.toString().padLeft(2, '0');
-    return '$d-$m-$y  $h:$min';
+    return '$d-$m-$y $h:$min';
   }
 
   Widget _buildGroupSectionHeader(String title, int count, Color accentColor) {
@@ -3274,8 +3274,8 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                           final tfText = rule.type == TechnicalAlertType.price
                               ? 'LTP'
                               : (rule.requiredTimeframes.isNotEmpty
-                                  ? rule.requiredTimeframes.map((t) => t.label).join('+')
-                                  : rule.timeframe.label);
+                                  ? rule.requiredTimeframes.map((t) => t.label.toUpperCase()).join('+')
+                                  : rule.timeframe.label.toUpperCase());
 
                           return Card(
                             margin: const EdgeInsets.only(bottom: 8),
@@ -3431,13 +3431,6 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                       rule.summaryDescription,
                                       style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
                                     ),
-                                    if (rule.isGroupRule && rule.groupSymbols.isNotEmpty) ...[
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        'Stocks (${rule.groupSymbols.length}): ${rule.groupSymbols.take(6).join(', ')}${rule.groupSymbols.length > 6 ? ' +${rule.groupSymbols.length - 6} more' : ''}',
-                                        style: const TextStyle(fontSize: 11, color: Color(0xFF4F46E5), fontWeight: FontWeight.w500),
-                                      ),
-                                    ],
                                     const SizedBox(height: 6),
                                     Wrap(
                                       spacing: 10,
@@ -3454,11 +3447,6 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                           rule.isGroupRule ? '${rule.frequency.label} per stock' : rule.frequency.label,
                                           style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                                         ),
-                                        if (rule.lastTriggeredAt != null)
-                                          Text(
-                                            'Fired: ${_formatDateTime(rule.lastTriggeredAt!)}',
-                                            style: const TextStyle(fontSize: 11.5, color: Color(0xFFD97706), fontWeight: FontWeight.w600),
-                                          ),
                                         if (rule.frequency == AlertFrequency.crossAndReset)
                                           Builder(
                                             builder: (_) {
@@ -3668,7 +3656,6 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                       backgroundColor: Color(0xFFCCFBF1),
                                       child: Icon(Icons.notifications_active_rounded, size: 17, color: Color(0xFF0D9488)),
                                     ),
-                                    trailing: const Icon(Icons.candlestick_chart_rounded, size: 18, color: Color(0xFF4F46E5)),
                                     title: Text(log.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
                                     subtitle: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3677,7 +3664,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                         Text(log.message, style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155))),
                                         const SizedBox(height: 3),
                                         Text(
-                                          '${_formatDateTime(log.triggeredAt)} • ${log.source}',
+                                          'Fired: ${_formatDateTime(log.triggeredAt)}',
                                           style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                                         ),
                                       ],

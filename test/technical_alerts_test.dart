@@ -1360,9 +1360,9 @@ void main() {
     );
 
     const singleHolding = HoldingSummary(
-      symbol: 'ADANIGREEN',
-      yahooSymbol: 'ADANIGREEN.NS',
-      companyName: 'ADANIGREEN',
+      symbol: 'RELIANCE',
+      yahooSymbol: 'RELIANCE.NS',
+      companyName: 'Reliance Industries Ltd.',
       totalQty: 50,
       avgPrice: 1335.0,
       totalInvested: 66750.0,
@@ -1383,7 +1383,7 @@ void main() {
                 StockHoldingCard(
                   holding: singleHolding,
                   showAccountBadge: false,
-                  quote: Quote(symbol: 'ADANIGREEN.NS', ltp: 1200.0, prevClose: 1210.0, fetchedAt: DateTime.now()),
+                  quote: Quote(symbol: 'RELIANCE.NS', ltp: 1341.60, prevClose: 1340.0, fetchedAt: DateTime.now()),
                 ),
               ],
             ),
@@ -1397,12 +1397,73 @@ void main() {
     expect(find.byType(MarqueeText), findsWidgets);
     expect(find.textContaining('Avg.'), findsNWidgets(3));
     expect(find.text('SANA'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('RELIANCE')).dy,
+      lessThan(tester.getTopLeft(find.text('Reliance Industries Ltd.')).dy),
+    );
     expect(find.textContaining('sh @'), findsNothing);
     expect(find.textContaining('Shares'), findsNothing);
     expect(find.text('150'), findsOneWidget);
     expect(find.text('100'), findsOneWidget);
     expect(find.text('50'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Alerts Active & History cards enforce 1M TF, clean group/history metadata, and no history chart icon', (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final svc = TechnicalAlertService.instance;
+    await svc.saveAlerts([
+      TechnicalAlertRule(
+        id: 'grp_rule_1m',
+        symbol: 'BTCUSDT',
+        exchange: 'CRYPTO',
+        groupId: 'grp_crypto',
+        groupName: 'Crypto 1',
+        groupSymbols: const ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'],
+        type: TechnicalAlertType.rsi,
+        condition: AlertCondition.crossingUp,
+        timeframe: AlertTimeframe.m1,
+        targetValue: 55,
+        createdAt: DateTime(2026, 12, 6, 18, 0),
+        lastTriggeredAt: DateTime(2026, 12, 6, 21, 12),
+      ),
+    ]);
+    await svc.saveHistory([
+      AlertTriggerLog(
+        id: 'hist_1',
+        alertId: 'grp_rule_1m',
+        symbol: 'SUIUSDT',
+        title: 'Alert on SUIUSDT at 0.5898',
+        message: 'RSI 1M < 43.0 & EMA 3M < Dn',
+        timeframe: '1m',
+        triggeredValue: 43.0,
+        triggeredAt: DateTime(2026, 12, 7, 0, 15),
+        source: 'Progress View',
+      ),
+    ]);
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: AlertsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Active tab checks: 1M uppercase, no Stocks list, no Fired time on active card
+    expect(find.text('1M'), findsOneWidget);
+    expect(find.text('1m'), findsNothing);
+    expect(find.textContaining('Stocks ('), findsNothing);
+    expect(find.textContaining('Fired:'), findsNothing);
+
+    // Switch to History tab: no chart icon, shows "Fired: 07-12-2026 00:15" without Progress View
+    await tester.tap(find.text('History (1)'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.candlestick_chart_rounded), findsNothing);
+    expect(find.text('Fired: 07-12-2026 00:15'), findsOneWidget);
+    expect(find.textContaining('• Progress View'), findsNothing);
+
+    await svc.saveAlerts(const []);
+    await svc.clearHistory();
   });
 
   testWidgets('CloudAccountScreen renders Sign In / Create Account tabs and validates fields', (WidgetTester tester) async {
