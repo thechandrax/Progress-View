@@ -33,13 +33,43 @@ class _ChartPanScaleGestureRecognizer extends ScaleGestureRecognizer {
 }
 
 enum ChartStyle {
+  bars('Bars'),
   candles('Candles'),
+  hollow('Hollow candles'),
+  columns('Columns'),
+  line('Line'),
+  area('Area'),
+  baseline('Baseline'),
+  highLow('High-low'),
   heikinAshi('Heikin Ashi'),
-  hollow('Hollow'),
-  line('Area');
+  renko('Renko'),
+  lineBreak('Line break'),
+  kagi('Kagi'),
+  pointAndFigure('Point & figure');
 
   final String label;
   const ChartStyle(this.label);
+}
+
+enum ChartYScaleMode {
+  regular('Regular'),
+  percentage('%'),
+  logarithmic('log');
+
+  final String label;
+  const ChartYScaleMode(this.label);
+}
+
+class InteractiveCandleChartController {
+  VoidCallback? _onZoomIn;
+  VoidCallback? _onZoomOut;
+  VoidCallback? _onResetView;
+  void Function(int bars)? _onSetVisibleBars;
+
+  void zoomIn() => _onZoomIn?.call();
+  void zoomOut() => _onZoomOut?.call();
+  void resetView() => _onResetView?.call();
+  void setVisibleBars(int bars) => _onSetVisibleBars?.call(bars);
 }
 
 class ChartPriceLine {
@@ -56,8 +86,12 @@ class ChartPriceLine {
 
 enum ChartDrawingTool {
   none('Pan'),
-  trendline('Trendline'),
+  trendline('Trend Line'),
   horizontal('H-Line'),
+  fibRetracement('Fib Retrace'),
+  brush('Brush'),
+  text('Text'),
+  rectangle('Box Zone'),
   ruler('Ruler %');
 
   final String label;
@@ -72,6 +106,8 @@ class ChartDrawing {
   final int? endIndex;
   final double? endPrice;
   final int colorValue;
+  final String? text;
+  final List<({int index, double price})> points;
 
   const ChartDrawing({
     required this.id,
@@ -80,7 +116,9 @@ class ChartDrawing {
     required this.startPrice,
     this.endIndex,
     this.endPrice,
-    this.colorValue = 0xFF38BDF8,
+    this.colorValue = 0xFF2962FF,
+    this.text,
+    this.points = const [],
   });
 
   Map<String, dynamic> toMap() => {
@@ -91,9 +129,20 @@ class ChartDrawing {
         'endIndex': endIndex,
         'endPrice': endPrice,
         'colorValue': colorValue,
+        if (text != null) 'text': text,
+        if (points.isNotEmpty)
+          'points': points.map((p) => {'i': p.index, 'p': p.price}).toList(),
       };
 
   factory ChartDrawing.fromMap(Map<String, dynamic> map) {
+    final rawPts = map['points'] as List<dynamic>? ?? const [];
+    final pts = rawPts
+        .whereType<Map>()
+        .map((m) => (
+              index: (m['i'] as num?)?.toInt() ?? 0,
+              price: (m['p'] as num?)?.toDouble() ?? 0.0,
+            ))
+        .toList();
     return ChartDrawing(
       id: map['id']?.toString() ?? DateTime.now().microsecondsSinceEpoch.toString(),
       tool: ChartDrawingTool.values.firstWhere(
@@ -104,7 +153,9 @@ class ChartDrawing {
       startPrice: (map['startPrice'] as num?)?.toDouble() ?? 0.0,
       endIndex: (map['endIndex'] as num?)?.toInt(),
       endPrice: (map['endPrice'] as num?)?.toDouble(),
-      colorValue: (map['colorValue'] as num?)?.toInt() ?? 0xFF38BDF8,
+      colorValue: (map['colorValue'] as num?)?.toInt() ?? 0xFF2962FF,
+      text: map['text']?.toString(),
+      points: pts,
     );
   }
 }
@@ -192,6 +243,8 @@ class InteractiveCandleChart extends StatefulWidget {
   final List<Candle> candles;
   final bool isLineMode;
   final ChartStyle? chartStyle;
+  final ChartYScaleMode yScaleMode;
+  final InteractiveCandleChartController? controller;
   final Set<int> emaPeriods;
   final Map<int, Color> customEmaColors;
   final bool showBollinger;
@@ -207,14 +260,23 @@ class InteractiveCandleChart extends StatefulWidget {
   final bool showStochRsiPane;
   final bool showVolumeProfile;
   final bool showVolume;
+  final bool showVolumeSma;
   final bool isDarkTheme;
+  final bool showCompactHeader;
+  final String? inChartTitle;
   final String? watermarkText;
   final String currencySymbol;
   final List<ChartPriceLine> referenceLines;
   final RiskRewardSetup? riskReward;
   final ChartDrawingTool activeTool;
   final List<ChartDrawing> drawings;
+  final bool magnetEnabled;
+  final bool drawingsLocked;
+  final bool drawingsHidden;
+  final List<({String name, Color color, List<double?> values})> extraOverlaySeries;
+  final List<({String name, Color color, List<double?> values, double? zeroLine})> extraSubPanes;
   final ValueChanged<ChartDrawing>? onDrawingAdded;
+  final Future<String?> Function()? onPromptTextLabel;
   final double height;
   final ValueChanged<Candle>? onCrosshairChanged;
   final ValueChanged<double>? onSetAlertAtPrice;
@@ -224,6 +286,8 @@ class InteractiveCandleChart extends StatefulWidget {
     required this.candles,
     this.isLineMode = false,
     this.chartStyle,
+    this.yScaleMode = ChartYScaleMode.regular,
+    this.controller,
     this.emaPeriods = const {20},
     this.customEmaColors = const {},
     this.showBollinger = false,
@@ -239,14 +303,23 @@ class InteractiveCandleChart extends StatefulWidget {
     this.showStochRsiPane = false,
     this.showVolumeProfile = false,
     this.showVolume = true,
+    this.showVolumeSma = true,
     this.isDarkTheme = false,
+    this.showCompactHeader = true,
+    this.inChartTitle,
     this.watermarkText,
     this.currencySymbol = '',
     this.referenceLines = const [],
     this.riskReward,
     this.activeTool = ChartDrawingTool.none,
     this.drawings = const [],
+    this.magnetEnabled = false,
+    this.drawingsLocked = false,
+    this.drawingsHidden = false,
+    this.extraOverlaySeries = const [],
+    this.extraSubPanes = const [],
     this.onDrawingAdded,
+    this.onPromptTextLabel,
     this.height = 310,
     this.onCrosshairChanged,
     this.onSetAlertAtPrice,
@@ -335,11 +408,42 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
     super.initState();
     _visibleCount = _defaultVisibleCount(widget.candles.length);
     _rightOffset = _defaultRightOffset(_visibleCount, widget.candles.length);
+    _bindController();
+  }
+
+  void _bindController() {
+    final c = widget.controller;
+    if (c == null) return;
+    c._onZoomIn = () => _zoomBy(0.75);
+    c._onZoomOut = () => _zoomBy(1.32);
+    c._onResetView = () {
+      if (!mounted) return;
+      final total = widget.candles.length;
+      setState(() {
+        _visibleCount = _defaultVisibleCount(total);
+        _rightOffset = _defaultRightOffset(_visibleCount, total);
+        _yZoomFactor = 1.0;
+        _yPanFactor = 0.0;
+        _crosshairIndex = null;
+      });
+    };
+    c._onSetVisibleBars = (bars) {
+      if (!mounted) return;
+      final total = widget.candles.length;
+      if (total <= 0) return;
+      setState(() {
+        _visibleCount = bars.clamp(12, math.max(12, total)).toInt();
+        _rightOffset = _defaultRightOffset(_visibleCount, total);
+      });
+    };
   }
 
   @override
   void didUpdateWidget(covariant InteractiveCandleChart oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _bindController();
+    }
     if (oldWidget.candles.length != widget.candles.length) {
       final wasAtDefault = (_rightOffset - _defaultRightOffset(_visibleCount, oldWidget.candles.length)).abs() <= 2;
       _visibleCount = _defaultVisibleCount(widget.candles.length);
@@ -418,10 +522,16 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
     }
 
     final style = _effectiveStyle;
-    final drawCandles = style == ChartStyle.heikinAshi
-        ? TechnicalIndicators.toHeikinAshi(rawCandles)
-        : rawCandles;
+    final drawCandles = switch (style) {
+      ChartStyle.heikinAshi => TechnicalIndicators.toHeikinAshi(rawCandles),
+      ChartStyle.renko => TechnicalIndicators.toRenkoCandles(rawCandles),
+      ChartStyle.lineBreak => TechnicalIndicators.toLineBreakCandles(rawCandles),
+      _ => rawCandles,
+    };
     final palette = _ChartPalette.fromTheme(widget.isDarkTheme);
+    final volumeSmaSeries = (widget.showVolume && widget.showVolumeSma)
+        ? TechnicalIndicators.computeVolumeSmaSeries(rawCandles, period: 9)
+        : const <double?>[];
 
     // Indicators are computed cleanly from raw OHLCV closes (standard convention)
     final emaMap = <int, List<double?>>{};
@@ -479,7 +589,8 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
     final activeSubPanes = (widget.showRsiPane ? 1 : 0) +
         (widget.showMacdPane ? 1 : 0) +
         (widget.showAdxPane ? 1 : 0) +
-        (widget.showStochRsiPane ? 1 : 0);
+        (widget.showStochRsiPane ? 1 : 0) +
+        widget.extraSubPanes.length;
     final singleSubH = activeSubPanes >= 3
         ? widget.height * 0.13
         : (activeSubPanes == 2 ? widget.height * 0.17 : (activeSubPanes == 1 ? widget.height * 0.22 : 0.0));
@@ -524,6 +635,22 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
       return scaledMinP + ratio * scaledRange;
     }
 
+    double snapPriceIfMagnet(int barIdx, double rawPrice) {
+      if (!widget.magnetEnabled || drawCandles.isEmpty) return rawPrice;
+      final c = drawCandles[barIdx.clamp(0, drawCandles.length - 1)];
+      final candidates = [c.open, c.high, c.low, c.close];
+      double best = candidates.first;
+      double bestDiff = (rawPrice - best).abs();
+      for (final cand in candidates.skip(1)) {
+        final d = (rawPrice - cand).abs();
+        if (d < bestDiff) {
+          bestDiff = d;
+          best = cand;
+        }
+      }
+      return best;
+    }
+
     int xToSlot(double dx, double plotW) {
       final step = plotW / math.max(1, endSlot - startSlot);
       return (startSlot + (dx / step)).floor().clamp(0, total - 1);
@@ -549,139 +676,141 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Top Live / Crosshair OHLCV + Indicator Header Bar
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: widget.isDarkTheme ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: palette.border),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 2,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      _formatDateTime(activeCandle.timestamp),
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.bold,
-                        color: widget.isDarkTheme ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
-                      ),
-                    ),
-                    Text(
-                      'O:${_fmtNum(activeCandle.open)}',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: widget.isDarkTheme ? const Color(0xFF94A3B8) : const Color(0xFF334155),
-                      ),
-                    ),
-                    Text(
-                      'H:${_fmtNum(activeCandle.high)}',
-                      style: TextStyle(fontSize: 10.5, color: palette.bull),
-                    ),
-                    Text(
-                      'L:${_fmtNum(activeCandle.low)}',
-                      style: TextStyle(fontSize: 10.5, color: palette.bear),
-                    ),
-                    Text(
-                      'C:${_fmtNum(activeCandle.close)} (${pctFromPrev >= 0 ? '+' : ''}${pctFromPrev.toStringAsFixed(2)}%)',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.bold,
-                        color: isUpCandle ? palette.bull : palette.bear,
-                      ),
-                    ),
-                    if (activeRsi != null)
+        if (widget.showCompactHeader) ...[
+          // Top Live / Crosshair OHLCV + Indicator Header Bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: widget.isDarkTheme ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: palette.border),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
                       Text(
-                        'RSI(14):${activeRsi.toStringAsFixed(1)}',
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF818CF8),
-                        ),
-                      ),
-                    if (activeMacd != null)
-                      Text(
-                        'MACD:${activeMacd.macd.toStringAsFixed(2)}',
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF38BDF8),
-                        ),
-                      ),
-                    if (activeSt != null)
-                      Text(
-                        'ST:${activeSt.isUp ? 'Bull' : 'Bear'} ${_fmtNum(activeSt.value)}',
+                        _formatDateTime(activeCandle.timestamp),
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.bold,
-                          color: activeSt.isUp ? palette.bull : palette.bear,
+                          color: widget.isDarkTheme ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
                         ),
                       ),
-                    ...emaMap.entries.map((e) {
-                      final val = activeIdx < e.value.length ? e.value[activeIdx] : null;
-                      if (val == null) return const SizedBox.shrink();
-                      return Text(
-                        'E${e.key}:${_fmtNum(val)}',
+                      Text(
+                        'O:${_fmtNum(activeCandle.open)}',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: widget.isDarkTheme ? const Color(0xFF94A3B8) : const Color(0xFF334155),
+                        ),
+                      ),
+                      Text(
+                        'H:${_fmtNum(activeCandle.high)}',
+                        style: TextStyle(fontSize: 10.5, color: palette.bull),
+                      ),
+                      Text(
+                        'L:${_fmtNum(activeCandle.low)}',
+                        style: TextStyle(fontSize: 10.5, color: palette.bear),
+                      ),
+                      Text(
+                        'C:${_fmtNum(activeCandle.close)} (${pctFromPrev >= 0 ? '+' : ''}${pctFromPrev.toStringAsFixed(2)}%)',
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.bold,
-                          color: InteractiveCandleChart.colorForEma(
-                            e.key,
-                            customColors: widget.customEmaColors,
+                          color: isUpCandle ? palette.bull : palette.bear,
+                        ),
+                      ),
+                      if (activeRsi != null)
+                        Text(
+                          'RSI(14):${activeRsi.toStringAsFixed(1)}',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF7E57C2),
                           ),
                         ),
-                      );
-                    }),
-                  ],
+                      if (activeMacd != null)
+                        Text(
+                          'MACD:${activeMacd.macd.toStringAsFixed(2)}',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF38BDF8),
+                          ),
+                        ),
+                      if (activeSt != null)
+                        Text(
+                          'ST:${activeSt.isUp ? 'Bull' : 'Bear'} ${_fmtNum(activeSt.value)}',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.bold,
+                            color: activeSt.isUp ? palette.bull : palette.bear,
+                          ),
+                        ),
+                      ...emaMap.entries.map((e) {
+                        final val = activeIdx < e.value.length ? e.value[activeIdx] : null;
+                        if (val == null) return const SizedBox.shrink();
+                        return Text(
+                          'E${e.key}:${_fmtNum(val)}',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.bold,
+                            color: InteractiveCandleChart.colorForEma(
+                              e.key,
+                              customColors: widget.customEmaColors,
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
                 ),
-              ),
-              if (_crosshairIndex != null && widget.onSetAlertAtPrice != null)
-                Padding(
-                  padding: const EdgeInsets.only(left: 4),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(6),
-                    onTap: () => widget.onSetAlertAtPrice!(activeCandle.close),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0D9488),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.add_alert_rounded, size: 11, color: Colors.white),
-                          SizedBox(width: 3),
-                          Text('Alert', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white)),
-                        ],
+                if (_crosshairIndex != null && widget.onSetAlertAtPrice != null)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () => widget.onSetAlertAtPrice!(activeCandle.close),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0D9488),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.add_alert_rounded, size: 11, color: Colors.white),
+                            SizedBox(width: 3),
+                            Text('Alert', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white)),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              if (_crosshairIndex != null)
-                InkWell(
-                  onTap: () => setState(() => _crosshairIndex = null),
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: Icon(Icons.close, size: 15, color: palette.axisText),
+                if (_crosshairIndex != null)
+                  InkWell(
+                    onTap: () => setState(() => _crosshairIndex = null),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: Icon(Icons.close, size: 15, color: palette.axisText),
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 6),
+          const SizedBox(height: 6),
+        ],
 
         // Interactive Pro Canvas Container (2D Pan/Zoom + Draggable Right Price Scale)
         Container(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: palette.border, width: 1.1),
+            borderRadius: BorderRadius.circular(widget.showCompactHeader ? 12 : 0),
+            border: widget.showCompactHeader ? Border.all(color: palette.border, width: 1.1) : null,
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
@@ -696,6 +825,7 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
                 final width = constraints.maxWidth;
                 final plotWidth = math.max(20.0, width - _rightAxisWidth);
                 final isYCustom = (_yZoomFactor - 1.0).abs() > 0.02 || _yPanFactor.abs() > 0.01;
+                final canDraw = !widget.drawingsLocked && widget.activeTool != ChartDrawingTool.none;
 
                 return Stack(
                   children: [
@@ -711,17 +841,31 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
                           TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
                             () => TapGestureRecognizer(),
                             (TapGestureRecognizer instance) {
-                              instance.onTapUp = (details) {
-                                if (widget.activeTool == ChartDrawingTool.horizontal) {
+                              instance.onTapUp = (details) async {
+                                if (canDraw && widget.activeTool == ChartDrawingTool.horizontal) {
                                   final barIdx = xToSlot(details.localPosition.dx, plotWidth);
-                                  final price = yToPrice(details.localPosition.dy);
+                                  final price = snapPriceIfMagnet(barIdx, yToPrice(details.localPosition.dy));
                                   widget.onDrawingAdded?.call(ChartDrawing(
                                     id: 'drw_${DateTime.now().microsecondsSinceEpoch}',
                                     tool: ChartDrawingTool.horizontal,
                                     startIndex: barIdx,
                                     startPrice: price,
-                                    colorValue: 0xFF38BDF8,
+                                    colorValue: 0xFF2962FF,
                                   ));
+                                } else if (canDraw && widget.activeTool == ChartDrawingTool.text) {
+                                  final barIdx = xToSlot(details.localPosition.dx, plotWidth);
+                                  final price = snapPriceIfMagnet(barIdx, yToPrice(details.localPosition.dy));
+                                  final txt = await widget.onPromptTextLabel?.call();
+                                  if (txt != null && txt.trim().isNotEmpty) {
+                                    widget.onDrawingAdded?.call(ChartDrawing(
+                                      id: 'drw_${DateTime.now().microsecondsSinceEpoch}',
+                                      tool: ChartDrawingTool.text,
+                                      startIndex: barIdx,
+                                      startPrice: price,
+                                      text: txt.trim(),
+                                      colorValue: 0xFF2962FF,
+                                    ));
+                                  }
                                 } else {
                                   _updateCrosshairFromLocalX(details.localPosition.dx, width);
                                 }
@@ -743,9 +887,11 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
                             () => _ChartPanScaleGestureRecognizer(),
                             (_ChartPanScaleGestureRecognizer instance) {
                               instance.onStart = (details) {
-                                if (widget.activeTool != ChartDrawingTool.none) {
+                                if (canDraw &&
+                                    widget.activeTool != ChartDrawingTool.horizontal &&
+                                    widget.activeTool != ChartDrawingTool.text) {
                                   final idx = xToSlot(details.localFocalPoint.dx, plotWidth);
-                                  final price = yToPrice(details.localFocalPoint.dy);
+                                  final price = snapPriceIfMagnet(idx, yToPrice(details.localFocalPoint.dy));
                                   setState(() {
                                     _pendingDrawing = ChartDrawing(
                                       id: 'tmp_${DateTime.now().microsecondsSinceEpoch}',
@@ -754,9 +900,14 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
                                       startPrice: price,
                                       endIndex: idx,
                                       endPrice: price,
+                                      points: widget.activeTool == ChartDrawingTool.brush
+                                          ? [(index: idx, price: price)]
+                                          : const [],
                                       colorValue: widget.activeTool == ChartDrawingTool.ruler
                                           ? 0xFFF59E0B
-                                          : 0xFF38BDF8,
+                                          : (widget.activeTool == ChartDrawingTool.fibRetracement
+                                              ? 0xFFA855F7
+                                              : 0xFF2962FF),
                                     );
                                   });
                                   return;
@@ -768,10 +919,13 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
                                 _startYPan = _yPanFactor;
                               };
                               instance.onUpdate = (details) {
-                                if (widget.activeTool != ChartDrawingTool.none && _pendingDrawing != null) {
+                                if (canDraw && _pendingDrawing != null) {
                                   final idx = xToSlot(details.localFocalPoint.dx, plotWidth);
-                                  final price = yToPrice(details.localFocalPoint.dy);
+                                  final price = snapPriceIfMagnet(idx, yToPrice(details.localFocalPoint.dy));
                                   setState(() {
+                                    final nextPts = _pendingDrawing!.tool == ChartDrawingTool.brush
+                                        ? [..._pendingDrawing!.points, (index: idx, price: price)]
+                                        : _pendingDrawing!.points;
                                     _pendingDrawing = ChartDrawing(
                                       id: _pendingDrawing!.id,
                                       tool: _pendingDrawing!.tool,
@@ -779,6 +933,7 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
                                       startPrice: _pendingDrawing!.startPrice,
                                       endIndex: idx,
                                       endPrice: price,
+                                      points: nextPts,
                                       colorValue: _pendingDrawing!.colorValue,
                                     );
                                   });
@@ -821,6 +976,7 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
                                     startPrice: _pendingDrawing!.startPrice,
                                     endIndex: _pendingDrawing!.endIndex,
                                     endPrice: _pendingDrawing!.endPrice,
+                                    points: _pendingDrawing!.points,
                                     colorValue: _pendingDrawing!.colorValue,
                                   );
                                   setState(() => _pendingDrawing = null);
@@ -844,6 +1000,7 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
                           startIndex: startSlot,
                           endIndex: endSlot,
                           style: style,
+                          yScaleMode: widget.yScaleMode,
                           palette: palette,
                           emaSeriesMap: emaMap,
                           customEmaColors: widget.customEmaColors,
@@ -858,26 +1015,84 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
                           macdSeries: macdSeries,
                           adxSeries: adxSeries,
                           stochRsiSeries: stochRsiSeries,
+                          volumeSmaSeries: volumeSmaSeries,
                           volumeProfile: volumeProfile,
+                          extraOverlaySeries: widget.extraOverlaySeries,
+                          extraSubPanes: widget.extraSubPanes,
                           showRsiPane: widget.showRsiPane,
                           showMacdPane: widget.showMacdPane,
                           showAdxPane: widget.showAdxPane,
                           showStochRsiPane: widget.showStochRsiPane,
                           showVolume: widget.showVolume,
-                          watermarkText: widget.watermarkText,
+                          watermarkText: widget.showCompactHeader ? widget.watermarkText : 'TV',
                           currencySymbol: widget.currencySymbol,
                           referenceLines: widget.referenceLines,
                           riskReward: widget.riskReward,
-                          drawings: widget.drawings,
+                          drawings: widget.drawingsHidden ? const [] : widget.drawings,
                           pendingDrawing: _pendingDrawing,
                           crosshairIndex: _crosshairIndex,
                           rightAxisWidth: _rightAxisWidth,
                           yZoomFactor: _yZoomFactor,
                           yPanFactor: _yPanFactor,
                           highlightYAxis: _isDraggingYAxis,
+                          topContentPadding: widget.showCompactHeader ? 8.0 : 58.0,
                         ),
                       ),
                     ),
+
+                    // Groww TradingView In-Canvas Header Legend (Top-Left)
+                    if (!widget.showCompactHeader)
+                      Positioned(
+                        left: 10,
+                        top: 8,
+                        right: _rightAxisWidth + 8,
+                        child: IgnorePointer(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.inChartTitle ?? (widget.watermarkText ?? ''),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: widget.isDarkTheme ? Colors.white : const Color(0xFF1E293B),
+                                ),
+                              ),
+                              const SizedBox(height: 1),
+                              Row(
+                                children: [
+                                  Text(
+                                    '${widget.currencySymbol}${_fmtNum(activeCandle.close)}  ${pctFromPrev >= 0 ? '+' : ''}${_fmtNum(activeCandle.close - prevCandle.close)} (${pctFromPrev >= 0 ? '+' : ''}${pctFromPrev.toStringAsFixed(2)}%)',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: isUpCandle ? palette.bull : palette.bear,
+                                    ),
+                                  ),
+                                  if (_crosshairIndex != null) ...[
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'O:${_fmtNum(activeCandle.open)} H:${_fmtNum(activeCandle.high)} L:${_fmtNum(activeCandle.low)}',
+                                      style: TextStyle(fontSize: 10, color: palette.axisText),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              if (widget.showVolume)
+                                Text(
+                                  widget.showVolumeSma ? 'Volume SMA 9' : 'Volume',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                    color: widget.isDarkTheme ? const Color(0xFFCBD5E1) : const Color(0xFF334155),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
 
                     // Draggable Right-Side Price Axis (Drag up/down to Zoom Y-scale; Double-tap for Auto)
                     Positioned(
@@ -914,71 +1129,109 @@ class _InteractiveCandleChartState extends State<InteractiveCandleChart> {
                       ),
                     ),
 
-                    // Compact Top-Left One-Handed Zoom, Auto-Scale & Jump-to-Live HUD
-                    Positioned(
-                      left: 8,
-                      top: 8,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _hudButton(
-                            icon: Icons.add,
-                            tooltip: 'Zoom In Candles',
-                            palette: palette,
-                            onTap: () => _zoomBy(0.75),
-                          ),
-                          const SizedBox(width: 4),
-                          _hudButton(
-                            icon: Icons.remove,
-                            tooltip: 'Zoom Out Candles',
-                            palette: palette,
-                            onTap: () => _zoomBy(1.32),
-                          ),
-                          if (isYCustom) ...[
-                            const SizedBox(width: 5),
-                            InkWell(
-                              borderRadius: BorderRadius.circular(6),
-                              onTap: () => setState(() {
-                                _yZoomFactor = 1.0;
-                                _yPanFactor = 0.0;
-                              }),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF4F46E5),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: const Text(
-                                  'Auto',
-                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
-                                ),
+                    // Bottom-Center Circular Reset Scroll Button (Groww/TradingView style)
+                    if (!widget.showCompactHeader &&
+                        ((_rightOffset - defaultOff).abs() > 2 || isYCustom || _crosshairIndex != null))
+                      Positioned(
+                        left: 0,
+                        right: _rightAxisWidth,
+                        bottom: totalSubH + timeAxisHeight + 10,
+                        child: Center(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(18),
+                            onTap: () => setState(() {
+                              _rightOffset = defaultOff;
+                              _yZoomFactor = 1.0;
+                              _yPanFactor = 0.0;
+                              _crosshairIndex = null;
+                            }),
+                            child: Container(
+                              width: 32,
+                              height: 32,
+                              decoration: BoxDecoration(
+                                color: widget.isDarkTheme ? const Color(0xFF1E293B) : Colors.white,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: palette.border),
+                                boxShadow: const [
+                                  BoxShadow(color: Color(0x18000000), blurRadius: 6, offset: Offset(0, 2)),
+                                ],
+                              ),
+                              child: Icon(
+                                Icons.refresh_rounded,
+                                size: 17,
+                                color: widget.isDarkTheme ? Colors.white : const Color(0xFF334155),
                               ),
                             ),
-                          ],
-                          if ((_rightOffset - defaultOff).abs() > 2) ...[
-                            const SizedBox(width: 5),
-                            InkWell(
-                              borderRadius: BorderRadius.circular(6),
-                              onTap: () => setState(() => _rightOffset = defaultOff),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF0D9488),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text('Live', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white)),
-                                    Icon(Icons.center_focus_strong_rounded, size: 12, color: Colors.white),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
+                          ),
+                        ),
                       ),
-                    ),
+
+                    // Compact Top-Left One-Handed Zoom, Auto-Scale & Jump-to-Live HUD (embedded mode)
+                    if (widget.showCompactHeader)
+                      Positioned(
+                        left: 8,
+                        top: 8,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _hudButton(
+                              icon: Icons.add,
+                              tooltip: 'Zoom In Candles',
+                              palette: palette,
+                              onTap: () => _zoomBy(0.75),
+                            ),
+                            const SizedBox(width: 4),
+                            _hudButton(
+                              icon: Icons.remove,
+                              tooltip: 'Zoom Out Candles',
+                              palette: palette,
+                              onTap: () => _zoomBy(1.32),
+                            ),
+                            if (isYCustom) ...[
+                              const SizedBox(width: 5),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () => setState(() {
+                                  _yZoomFactor = 1.0;
+                                  _yPanFactor = 0.0;
+                                }),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF4F46E5),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: const Text(
+                                    'Auto',
+                                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if ((_rightOffset - defaultOff).abs() > 2) ...[
+                              const SizedBox(width: 5),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () => setState(() => _rightOffset = defaultOff),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF0D9488),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text('Live', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white)),
+                                      Icon(Icons.center_focus_strong_rounded, size: 12, color: Colors.white),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                   ],
                 );
               },
@@ -1020,6 +1273,7 @@ class _ProChartPainter extends CustomPainter {
   final int startIndex;
   final int endIndex;
   final ChartStyle style;
+  final ChartYScaleMode yScaleMode;
   final _ChartPalette palette;
   final Map<int, List<double?>> emaSeriesMap;
   final Map<int, Color> customEmaColors;
@@ -1034,6 +1288,9 @@ class _ProChartPainter extends CustomPainter {
   final List<({double macd, double signal, double histogram})?> macdSeries;
   final List<({double adx, double plusDi, double minusDi})?> adxSeries;
   final List<({double k, double d})?> stochRsiSeries;
+  final List<double?> volumeSmaSeries;
+  final List<({String name, Color color, List<double?> values})> extraOverlaySeries;
+  final List<({String name, Color color, List<double?> values, double? zeroLine})> extraSubPanes;
   final ({
     List<({double priceLow, double priceHigh, double volume, bool isPoc})> buckets,
     double pocPrice,
@@ -1054,6 +1311,7 @@ class _ProChartPainter extends CustomPainter {
   final double yZoomFactor;
   final double yPanFactor;
   final bool highlightYAxis;
+  final double topContentPadding;
 
   _ProChartPainter({
     required this.candles,
@@ -1061,6 +1319,7 @@ class _ProChartPainter extends CustomPainter {
     required this.startIndex,
     required this.endIndex,
     required this.style,
+    this.yScaleMode = ChartYScaleMode.regular,
     required this.palette,
     required this.emaSeriesMap,
     this.customEmaColors = const {},
@@ -1075,6 +1334,9 @@ class _ProChartPainter extends CustomPainter {
     required this.macdSeries,
     this.adxSeries = const [],
     this.stochRsiSeries = const [],
+    this.volumeSmaSeries = const [],
+    this.extraOverlaySeries = const [],
+    this.extraSubPanes = const [],
     this.volumeProfile,
     required this.showRsiPane,
     required this.showMacdPane,
@@ -1092,6 +1354,7 @@ class _ProChartPainter extends CustomPainter {
     this.yZoomFactor = 1.0,
     this.yPanFactor = 0.0,
     this.highlightYAxis = false,
+    this.topContentPadding = 8.0,
   });
 
   @override
@@ -1111,7 +1374,8 @@ class _ProChartPainter extends CustomPainter {
     final activeSubPanes = (showRsiPane ? 1 : 0) +
         (showMacdPane ? 1 : 0) +
         (showAdxPane ? 1 : 0) +
-        (showStochRsiPane ? 1 : 0);
+        (showStochRsiPane ? 1 : 0) +
+        extraSubPanes.length;
     final singleSubH = activeSubPanes >= 3
         ? size.height * 0.13
         : (activeSubPanes == 2 ? size.height * 0.17 : (activeSubPanes == 1 ? size.height * 0.22 : 0.0));
@@ -1185,7 +1449,7 @@ class _ProChartPainter extends CustomPainter {
 
     final pad = math.max(0.01, (maxP - minP) * 0.10);
     minP -= pad;
-    maxP += pad;
+    maxP += pad + (topContentPadding > 20 ? (maxP - minP) * 0.12 : 0.0);
 
     // Apply user manual Y-axis vertical zoom & vertical pan
     final autoSpan = math.max(0.0001, maxP - minP);
@@ -1202,7 +1466,29 @@ class _ProChartPainter extends CustomPainter {
       );
     }
 
-    double priceToY(double p) => priceBottom - ((p - minP) / pRange) * priceHeight;
+    final anchorPctBase = (dataStart < candles.length && candles[dataStart].open > 0)
+        ? candles[dataStart].open
+        : (candles.isNotEmpty && candles.first.close > 0 ? candles.first.close : 1.0);
+    final logMin = math.log(math.max(1e-6, minP));
+    final logMax = math.log(math.max(1e-6, maxP));
+    final logSpan = math.max(1e-6, logMax - logMin);
+
+    double priceToY(double p) {
+      if (yScaleMode == ChartYScaleMode.logarithmic) {
+        final lp = math.log(math.max(1e-6, p));
+        return priceBottom - ((lp - logMin) / logSpan) * priceHeight;
+      }
+      return priceBottom - ((p - minP) / pRange) * priceHeight;
+    }
+
+    String formatAxisVal(double p) {
+      if (yScaleMode == ChartYScaleMode.percentage) {
+        final pct = ((p - anchorPctBase) / anchorPctBase) * 100.0;
+        return '${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(2)}%';
+      }
+      return _formatPriceShort(p);
+    }
+
     final step = plotWidth / visibleCount;
     double idxToX(int idx) => (idx - startIndex + 0.5) * step;
 
@@ -1212,13 +1498,14 @@ class _ProChartPainter extends CustomPainter {
 
     // 2. Watermark ticker in background
     if (watermarkText != null && watermarkText!.isNotEmpty) {
+      final isTv = watermarkText == 'TV';
       final wTp = TextPainter(
         text: TextSpan(
-          text: watermarkText,
+          text: isTv ? '7V' : watermarkText,
           style: TextStyle(
-            fontSize: 30,
+            fontSize: isTv ? 20 : 30,
             fontWeight: FontWeight.w900,
-            letterSpacing: 2.0,
+            letterSpacing: isTv ? -1.0 : 2.0,
             color: palette.watermark,
           ),
         ),
@@ -1226,10 +1513,12 @@ class _ProChartPainter extends CustomPainter {
       )..layout();
       wTp.paint(
         canvas,
-        Offset(
-          (plotWidth - wTp.width) / 2,
-          priceTop + (priceHeight - wTp.height) / 2,
-        ),
+        isTv
+            ? Offset(14, priceBottom - wTp.height - 14)
+            : Offset(
+                (plotWidth - wTp.width) / 2,
+                priceTop + (priceHeight - wTp.height) / 2,
+              ),
       );
     }
 
@@ -1238,7 +1527,7 @@ class _ProChartPainter extends CustomPainter {
       ..color = palette.grid
       ..strokeWidth = 0.7;
 
-    const gridSteps = 4;
+    const gridSteps = 5;
     for (int g = 0; g <= gridSteps; g++) {
       final pVal = minP + (pRange * g / gridSteps);
       final y = priceToY(pVal);
@@ -1251,9 +1540,9 @@ class _ProChartPainter extends CustomPainter {
       canvas.drawLine(Offset(x, priceTop), Offset(x, priceBottom), gridPaint);
     }
 
-    // 4. Volume Histogram (bottom 16% of price pane)
+    // 4. Volume Histogram + Volume SMA 9 (bottom 18% of price pane)
     if (showVolume && maxVol > 0) {
-      final volMaxHeight = priceHeight * 0.16;
+      final volMaxHeight = priceHeight * 0.18;
       final barW = math.max(1.2, step * 0.60);
       for (int i = dataStart; i < dataEnd; i++) {
         final c = rawCandles[i];
@@ -1266,7 +1555,17 @@ class _ProChartPainter extends CustomPainter {
             Rect.fromLTWH(x - barW / 2, priceBottom - h, barW, h),
             const Radius.circular(0.8),
           ),
-          Paint()..color = (isUp ? palette.bull : palette.bear).withValues(alpha: 0.22),
+          Paint()..color = (isUp ? palette.bull : palette.bear).withValues(alpha: 0.28),
+        );
+      }
+      if (volumeSmaSeries.isNotEmpty) {
+        _drawSeriesLine(
+          canvas,
+          series: volumeSmaSeries,
+          color: const Color(0xFF0284C7).withValues(alpha: 0.7),
+          strokeWidth: 1.1,
+          idxToX: idxToX,
+          valToY: (v) => priceBottom - (v / maxVol) * volMaxHeight,
         );
       }
     }
@@ -1414,8 +1713,8 @@ class _ProChartPainter extends CustomPainter {
       _drawDashedLine(canvas, Offset(0, y), Offset(plotWidth, y), line.color, strokeWidth: 1.1);
     }
 
-    // 8. Candles / Heikin Ashi / Hollow / Smooth Area Line
-    if (style == ChartStyle.line) {
+    // 8. All 13 TradingView Chart Styles (Bars, Candles, Hollow, Columns, Line, Area, Baseline, High-Low, HA, Renko, LineBreak, Kagi, P&F)
+    if (style == ChartStyle.line || style == ChartStyle.area) {
       final linePath = Path();
       final fillPath = Path();
       Offset? lastPt;
@@ -1435,28 +1734,123 @@ class _ProChartPainter extends CustomPainter {
           fillPath.close();
         }
       }
-      canvas.drawPath(
-        fillPath,
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              palette.bull.withValues(alpha: 0.30),
-              palette.bull.withValues(alpha: 0.01),
-            ],
-          ).createShader(Rect.fromLTWH(0, priceTop, plotWidth, priceHeight)),
-      );
+      if (style == ChartStyle.area) {
+        canvas.drawPath(
+          fillPath,
+          Paint()
+            ..shader = LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                palette.bull.withValues(alpha: 0.28),
+                palette.bull.withValues(alpha: 0.01),
+              ],
+            ).createShader(Rect.fromLTWH(0, priceTop, plotWidth, priceHeight)),
+        );
+      }
       canvas.drawPath(
         linePath,
         Paint()
-          ..color = palette.bull
+          ..color = style == ChartStyle.line ? const Color(0xFF2962FF) : palette.bull
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.0,
       );
       if (lastPt != null) {
-        canvas.drawCircle(lastPt, 5.5, Paint()..color = palette.bull.withValues(alpha: 0.25));
-        canvas.drawCircle(lastPt, 3.0, Paint()..color = palette.bull);
+        final dotCol = style == ChartStyle.line ? const Color(0xFF2962FF) : palette.bull;
+        canvas.drawCircle(lastPt, 5.0, Paint()..color = dotCol.withValues(alpha: 0.25));
+        canvas.drawCircle(lastPt, 2.8, Paint()..color = dotCol);
+      }
+    } else if (style == ChartStyle.baseline) {
+      final baselinePrice = (candles[dataStart].close + candles[dataEnd - 1].close) / 2.0;
+      final baseY = priceToY(baselinePrice);
+      _drawDashedLine(canvas, Offset(0, baseY), Offset(plotWidth, baseY), palette.axisText.withValues(alpha: 0.55));
+      for (int i = math.max(dataStart + 1, 1); i < dataEnd; i++) {
+        final p1 = Offset(idxToX(i - 1), priceToY(candles[i - 1].close));
+        final p2 = Offset(idxToX(i), priceToY(candles[i].close));
+        final isAbove = candles[i].close >= baselinePrice;
+        final col = isAbove ? palette.bull : palette.bear;
+        final poly = Path()
+          ..moveTo(p1.dx, baseY)
+          ..lineTo(p1.dx, p1.dy)
+          ..lineTo(p2.dx, p2.dy)
+          ..lineTo(p2.dx, baseY)
+          ..close();
+        canvas.drawPath(poly, Paint()..color = col.withValues(alpha: 0.18));
+        canvas.drawLine(p1, p2, Paint()..color = col..strokeWidth = 1.9);
+      }
+    } else if (style == ChartStyle.columns) {
+      final colW = math.max(1.8, step * 0.62);
+      for (int i = dataStart; i < dataEnd; i++) {
+        final c = candles[i];
+        final x = idxToX(i);
+        final top = priceToY(c.close);
+        final col = c.close >= c.open ? palette.bull : palette.bear;
+        canvas.drawRect(
+          Rect.fromLTRB(x - colW / 2, top, x + colW / 2, priceBottom),
+          Paint()..color = col.withValues(alpha: 0.80),
+        );
+      }
+    } else if (style == ChartStyle.bars || style == ChartStyle.highLow) {
+      final tickW = math.max(2.0, step * 0.36);
+      final barW = math.max(1.5, step * 0.45);
+      for (int i = dataStart; i < dataEnd; i++) {
+        final c = candles[i];
+        final x = idxToX(i);
+        final col = c.close >= c.open ? palette.bull : palette.bear;
+        final yHi = priceToY(c.high);
+        final yLo = priceToY(c.low);
+        if (style == ChartStyle.highLow) {
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromLTRB(x - barW / 2, yHi, x + barW / 2, math.max(yHi + 2.0, yLo)),
+              const Radius.circular(1.0),
+            ),
+            Paint()..color = col.withValues(alpha: 0.85),
+          );
+        } else {
+          final p = Paint()
+            ..color = col
+            ..strokeWidth = 1.6;
+          canvas.drawLine(Offset(x, yHi), Offset(x, yLo), p);
+          canvas.drawLine(Offset(x - tickW, priceToY(c.open)), Offset(x, priceToY(c.open)), p);
+          canvas.drawLine(Offset(x, priceToY(c.close)), Offset(x + tickW, priceToY(c.close)), p);
+        }
+      }
+    } else if (style == ChartStyle.kagi) {
+      for (int i = math.max(dataStart + 1, 1); i < dataEnd; i++) {
+        final prev = candles[i - 1];
+        final curr = candles[i];
+        final x1 = idxToX(i - 1);
+        final x2 = idxToX(i);
+        final y1 = priceToY(prev.close);
+        final y2 = priceToY(curr.close);
+        final isUp = curr.close >= prev.close;
+        final p = Paint()
+          ..color = isUp ? palette.bull : palette.bear
+          ..strokeWidth = isUp ? 2.4 : 1.3;
+        canvas.drawLine(Offset(x1, y1), Offset(x2, y1), p);
+        canvas.drawLine(Offset(x2, y1), Offset(x2, y2), p);
+      }
+    } else if (style == ChartStyle.pointAndFigure) {
+      for (int i = dataStart; i < dataEnd; i++) {
+        final c = candles[i];
+        final x = idxToX(i);
+        final isUp = c.close >= c.open;
+        final yHi = priceToY(c.high);
+        final yLo = priceToY(c.low);
+        final symStep = math.max(7.0, step * 0.72);
+        final glyph = isUp ? 'X' : 'O';
+        final col = isUp ? palette.bull : palette.bear;
+        for (double y = yHi; y <= yLo; y += symStep) {
+          final tp = TextPainter(
+            text: TextSpan(
+              text: glyph,
+              style: TextStyle(fontSize: math.min(10.0, symStep), fontWeight: FontWeight.bold, color: col),
+            ),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          tp.paint(canvas, Offset(x - tp.width / 2, y - tp.height / 2));
+        }
       }
     } else {
       final bodyW = math.max(1.8, step * 0.66);
@@ -1466,10 +1860,12 @@ class _ProChartPainter extends CustomPainter {
         final isUp = c.close >= c.open;
         final color = isUp ? palette.bull : palette.bear;
 
-        final wickPaint = Paint()
-          ..color = color
-          ..strokeWidth = math.max(1.0, math.min(1.6, bodyW * 0.22));
-        canvas.drawLine(Offset(x, priceToY(c.high)), Offset(x, priceToY(c.low)), wickPaint);
+        if (style != ChartStyle.renko && style != ChartStyle.lineBreak) {
+          final wickPaint = Paint()
+            ..color = color
+            ..strokeWidth = math.max(1.0, math.min(1.6, bodyW * 0.22));
+          canvas.drawLine(Offset(x, priceToY(c.high)), Offset(x, priceToY(c.low)), wickPaint);
+        }
 
         final openY = priceToY(c.open);
         final closeY = priceToY(c.close);
@@ -1536,13 +1932,23 @@ class _ProChartPainter extends CustomPainter {
       }
     }
 
-    // 9. EMA Overlays (distinct per-EMA colors + custom overrides)
+    // 9. EMA Overlays + Extra Overlays (SMA 20 / ALMA / Avg Price)
     for (final entry in emaSeriesMap.entries) {
       _drawSeriesLine(
         canvas,
         series: entry.value,
         color: InteractiveCandleChart.colorForEma(entry.key, customColors: customEmaColors),
         strokeWidth: 1.6,
+        idxToX: idxToX,
+        valToY: priceToY,
+      );
+    }
+    for (final ov in extraOverlaySeries) {
+      _drawSeriesLine(
+        canvas,
+        series: ov.values,
+        color: ov.color,
+        strokeWidth: 1.5,
         idxToX: idxToX,
         valToY: priceToY,
       );
@@ -1610,10 +2016,10 @@ class _ProChartPainter extends CustomPainter {
       }
     }
 
-    // 10b. User Drawings (Trendlines, Horizontal Lines, Measurement Rulers)
+    // 10b. User Drawings (Trendlines, Horizontal Lines, Fib Retrace, Box, Brush, Text, Ruler)
     final allDrawings = <ChartDrawing>[
       ...drawings,
-      if (pendingDrawing != null) pendingDrawing!,
+      ?pendingDrawing,
     ];
     for (final dr in allDrawings) {
       final c = Color(dr.colorValue);
@@ -1627,6 +2033,40 @@ class _ProChartPainter extends CustomPainter {
             ..strokeWidth = 1.4,
         );
         _drawMiniFlag(canvas, _formatPriceShort(dr.startPrice), 36, p1.dy - 11, c, plotWidth);
+      } else if (dr.tool == ChartDrawingTool.text) {
+        final lbl = dr.text?.isNotEmpty == true ? dr.text! : 'Note';
+        final tp = TextPainter(
+          text: TextSpan(
+            text: lbl,
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: c),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final bg = RRect.fromRectAndRadius(
+          Rect.fromLTWH(p1.dx - 4, p1.dy - tp.height / 2 - 3, tp.width + 8, tp.height + 6),
+          const Radius.circular(4),
+        );
+        canvas.drawRRect(bg, Paint()..color = palette.bgTop.withValues(alpha: 0.9));
+        canvas.drawRRect(bg, Paint()..color = c..style = PaintingStyle.stroke..strokeWidth = 1.0);
+        tp.paint(canvas, Offset(p1.dx, p1.dy - tp.height / 2));
+      } else if (dr.tool == ChartDrawingTool.brush && dr.points.length >= 2) {
+        final path = Path();
+        for (int k = 0; k < dr.points.length; k++) {
+          final pt = Offset(idxToX(dr.points[k].index), priceToY(dr.points[k].price));
+          if (k == 0) {
+            path.moveTo(pt.dx, pt.dy);
+          } else {
+            path.lineTo(pt.dx, pt.dy);
+          }
+        }
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = c
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 2.0,
+        );
       } else if (dr.endIndex != null && dr.endPrice != null) {
         final p2 = Offset(idxToX(dr.endIndex!), priceToY(dr.endPrice!));
         if (dr.tool == ChartDrawingTool.ruler) {
@@ -1653,6 +2093,26 @@ class _ProChartPainter extends CustomPainter {
             rCol,
             plotWidth,
           );
+        } else if (dr.tool == ChartDrawingTool.rectangle) {
+          final rect = Rect.fromPoints(p1, p2);
+          canvas.drawRect(rect, Paint()..color = c.withValues(alpha: 0.15));
+          canvas.drawRect(
+            rect,
+            Paint()
+              ..color = c
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.2,
+          );
+        } else if (dr.tool == ChartDrawingTool.fibRetracement) {
+          final leftX = math.min(p1.dx, p2.dx);
+          final rightX = math.max(p1.dx, p2.dx);
+          final spanP = dr.endPrice! - dr.startPrice;
+          for (final ratio in const [0.0, 0.382, 0.5, 0.618, 1.0]) {
+            final lvlPrice = dr.startPrice + spanP * ratio;
+            final y = priceToY(lvlPrice);
+            _drawDashedLine(canvas, Offset(leftX, y), Offset(rightX, y), c.withValues(alpha: 0.75), strokeWidth: 1.0);
+            _drawMiniFlag(canvas, '${(ratio * 100).toStringAsFixed(1)}%', leftX + 20, y - 9, c, plotWidth);
+          }
         } else {
           canvas.drawLine(
             p1,
@@ -1677,7 +2137,7 @@ class _ProChartPainter extends CustomPainter {
       final y = priceToY(pVal).clamp(priceTop + 4, priceBottom - 8).toDouble();
       _drawRightLabel(
         canvas,
-        _formatPriceShort(pVal),
+        formatAxisVal(pVal),
         Offset(plotWidth + 4, y - 4),
         palette.axisText,
       );
@@ -1714,7 +2174,15 @@ class _ProChartPainter extends CustomPainter {
     final ltpColor = latestCandle.close >= latestCandle.open ? palette.bull : palette.bear;
     final latestY = priceToY(latestCandle.close).clamp(priceTop + 6, priceBottom - 6).toDouble();
     _drawDashedLine(canvas, Offset(0, latestY), Offset(plotWidth, latestY), ltpColor.withValues(alpha: 0.55), strokeWidth: 0.9);
-    _drawRightBadge(canvas, _formatPriceShort(latestCandle.close), plotWidth + 2, latestY, ltpColor);
+    _drawRightBadge(canvas, formatAxisVal(latestCandle.close), plotWidth + 2, latestY, ltpColor);
+    if (showVolume && latestCandle.volume > 0) {
+      final volY = (priceBottom - (latestCandle.volume / maxVol) * (priceHeight * 0.18))
+          .clamp(priceTop + 18, priceBottom - 8)
+          .toDouble();
+      if ((volY - latestY).abs() > 16) {
+        _drawRightBadge(canvas, _formatVolCompact(latestCandle.volume), plotWidth + 2, volY, ltpColor.withValues(alpha: 0.85));
+      }
+    }
 
     // 12. Time Axis Labels (supports empty right future projection slots cleanly)
     final timeY = priceBottom + 2;
@@ -1766,14 +2234,16 @@ class _ProChartPainter extends CustomPainter {
       );
 
       _drawDashedLine(canvas, Offset(0, rsiToY(70)), Offset(plotWidth, rsiToY(70)), palette.bear.withValues(alpha: 0.55));
+      _drawDashedLine(canvas, Offset(0, rsiToY(50)), Offset(plotWidth, rsiToY(50)), palette.axisText.withValues(alpha: 0.40));
       _drawDashedLine(canvas, Offset(0, rsiToY(30)), Offset(plotWidth, rsiToY(30)), palette.bull.withValues(alpha: 0.60));
-      _drawRightLabel(canvas, '70', Offset(plotWidth + 4, rsiToY(70) - 5), palette.bear);
-      _drawRightLabel(canvas, '30', Offset(plotWidth + 4, rsiToY(30) - 5), palette.bull);
+      _drawRightLabel(canvas, '80', Offset(plotWidth + 4, rsiToY(80) - 5), palette.axisText);
+      _drawRightLabel(canvas, '60', Offset(plotWidth + 4, rsiToY(60) - 5), palette.axisText);
+      _drawRightLabel(canvas, '20', Offset(plotWidth + 4, rsiToY(20) - 5), palette.axisText);
 
       _drawSeriesLine(
         canvas,
         series: rsiSeries,
-        color: const Color(0xFF818CF8),
+        color: const Color(0xFF7E57C2),
         strokeWidth: 1.6,
         idxToX: idxToX,
         valToY: rsiToY,
@@ -1983,6 +2453,69 @@ class _ProChartPainter extends CustomPainter {
           const Color(0xFF0284C7),
         );
       }
+      currPaneTop = stBottom + subGap;
+    }
+
+    // Extra dynamic TradingView Oscillator / Volume Sub-Panes
+    for (final ep in extraSubPanes) {
+      if (ep.values.isEmpty) continue;
+      final epBottom = currPaneTop + singleSubH;
+      final epH = math.max(24.0, epBottom - currPaneTop);
+      canvas.drawLine(Offset(0, currPaneTop), Offset(plotWidth, currPaneTop), gridPaint);
+
+      double eMin = double.infinity;
+      double eMax = -double.infinity;
+      for (int i = dataStart; i < dataEnd && i < ep.values.length; i++) {
+        final v = ep.values[i];
+        if (v != null) {
+          if (v < eMin) eMin = v;
+          if (v > eMax) eMax = v;
+        }
+      }
+      if (!eMin.isFinite || !eMax.isFinite) {
+        eMin = 0.0;
+        eMax = 100.0;
+      }
+      if (ep.zeroLine != null) {
+        if (ep.zeroLine! < eMin) eMin = ep.zeroLine!;
+        if (ep.zeroLine! > eMax) eMax = ep.zeroLine!;
+      }
+      final eSpan = math.max(0.001, (eMax - eMin) * 1.15);
+      final eMid = (eMax + eMin) / 2.0;
+      final lo = eMid - eSpan / 2.0;
+      double epToY(double v) => epBottom - ((v - lo) / eSpan) * epH;
+
+      if (ep.zeroLine != null) {
+        final zy = epToY(ep.zeroLine!);
+        _drawDashedLine(canvas, Offset(0, zy), Offset(plotWidth, zy), palette.axisText.withValues(alpha: 0.45));
+      }
+      _drawSeriesLine(
+        canvas,
+        series: ep.values,
+        color: ep.color,
+        strokeWidth: 1.5,
+        idxToX: idxToX,
+        valToY: epToY,
+      );
+      _drawMiniFlag(canvas, ep.name, 42, currPaneTop + 3, ep.color, plotWidth);
+
+      double? lastEpVal;
+      for (int i = math.min(dataEnd, ep.values.length) - 1; i >= dataStart; i--) {
+        if (ep.values[i] != null) {
+          lastEpVal = ep.values[i];
+          break;
+        }
+      }
+      if (lastEpVal != null) {
+        _drawRightBadge(
+          canvas,
+          _formatPriceShort(lastEpVal),
+          plotWidth + 2,
+          epToY(lastEpVal).clamp(currPaneTop + 6, epBottom - 6),
+          ep.color,
+        );
+      }
+      currPaneTop = epBottom + subGap;
     }
 
     // 14. Crosshair Guides + Axis Price/Time Badges + Floating Glassmorphic OHLCV Card
@@ -2088,6 +2621,12 @@ class _ProChartPainter extends CustomPainter {
     return v.toStringAsFixed(2);
   }
 
+  String _formatVolCompact(int vol) {
+    if (vol >= 1000000) return '${(vol / 1000000).toStringAsFixed(2)}M';
+    if (vol >= 1000) return '${(vol / 1000).toStringAsFixed(1)}K';
+    return '$vol';
+  }
+
   void _drawRightLabel(Canvas canvas, String text, Offset offset, Color color) {
     final tp = TextPainter(
       text: TextSpan(text: text, style: TextStyle(fontSize: 9.5, color: color, fontWeight: FontWeight.w600)),
@@ -2135,13 +2674,17 @@ class _ProChartPainter extends CustomPainter {
         old.startIndex != startIndex ||
         old.endIndex != endIndex ||
         old.style != style ||
+        old.yScaleMode != yScaleMode ||
         old.palette.bgTop != palette.bgTop ||
         old.showRsiPane != showRsiPane ||
         old.showMacdPane != showMacdPane ||
         old.showAdxPane != showAdxPane ||
         old.showStochRsiPane != showStochRsiPane ||
+        old.extraOverlaySeries.length != extraOverlaySeries.length ||
+        old.extraSubPanes.length != extraSubPanes.length ||
         old.volumeProfile != volumeProfile ||
         old.showVolume != showVolume ||
+        old.topContentPadding != topContentPadding ||
         old.bbSeries.length != bbSeries.length ||
         old.vwapSeries.length != vwapSeries.length ||
         old.crosshairIndex != crosshairIndex ||

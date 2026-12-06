@@ -675,4 +675,336 @@ class TechnicalIndicators {
     final pocPrice = lo + (pocIdx + 0.5) * step;
     return (buckets: buckets, pocPrice: pocPrice);
   }
+
+  /// Resamples finer candles (e.g. 1m, 5m, 15m, 1h) into target minute buckets (2m, 10m, 30m, 4h).
+  static List<Candle> resampleCandles(List<Candle> candles, int targetMinutes) {
+    if (candles.isEmpty || targetMinutes <= 1) return candles;
+    final bucketMs = targetMinutes * 60 * 1000;
+    final out = <Candle>[];
+    int? curBucket;
+    Candle? acc;
+    for (final c in candles) {
+      final b = (c.timestamp.millisecondsSinceEpoch ~/ bucketMs) * bucketMs;
+      if (curBucket == null || b != curBucket) {
+        if (acc != null) out.add(acc);
+        curBucket = b;
+        acc = Candle(
+          timestamp: DateTime.fromMillisecondsSinceEpoch(b),
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+          volume: c.volume,
+        );
+      } else if (acc != null) {
+        acc = Candle(
+          timestamp: acc.timestamp,
+          open: acc.open,
+          high: math.max(acc.high, c.high),
+          low: math.min(acc.low, c.low),
+          close: c.close,
+          volume: acc.volume + c.volume,
+        );
+      }
+    }
+    if (acc != null) out.add(acc);
+    return out;
+  }
+
+  /// Builds TradingView-style Renko bricks using ATR(14) box size mapped onto recent slots.
+  static List<Candle> toRenkoCandles(List<Candle> candles) {
+    if (candles.length < 3) return candles;
+    final atr = computeAtrSeries(candles, period: math.min(14, candles.length - 1)).lastOrNull;
+    final fallbackBox = (candles.last.close * 0.006).clamp(0.05, double.infinity);
+    final boxSize = (atr != null && atr > 0) ? atr * 0.85 : fallbackBox;
+
+    final bricks = <Candle>[];
+    double base = (candles.first.close / boxSize).floor() * boxSize;
+    int dir = 0; // 1 up, -1 down
+    for (final c in candles) {
+      while (c.close - base >= boxSize * (dir == -1 ? 2 : 1)) {
+        final o = dir == -1 ? base + boxSize : base;
+        final cl = o + boxSize;
+        bricks.add(Candle(timestamp: c.timestamp, open: o, high: cl, low: o, close: cl, volume: c.volume));
+        base = cl;
+        dir = 1;
+      }
+      while (base - c.close >= boxSize * (dir == 1 ? 2 : 1)) {
+        final o = dir == 1 ? base - boxSize : base;
+        final cl = o - boxSize;
+        bricks.add(Candle(timestamp: c.timestamp, open: o, high: o, low: cl, close: cl, volume: c.volume));
+        base = cl;
+        dir = -1;
+      }
+    }
+    if (bricks.isEmpty) return candles;
+    return bricks.length > candles.length ? bricks.sublist(bricks.length - candles.length) : bricks;
+  }
+
+  /// Builds Three-Line Break reversal bars for TradingView Line Break style.
+  static List<Candle> toLineBreakCandles(List<Candle> candles, {int lines = 3}) {
+    if (candles.length < 2) return candles;
+    final out = <Candle>[];
+    var prevOpen = candles.first.open;
+    var prevClose = candles.first.close;
+    var isUp = prevClose >= prevOpen;
+    out.add(Candle(
+      timestamp: candles.first.timestamp,
+      open: prevOpen,
+      high: math.max(prevOpen, prevClose),
+      low: math.min(prevOpen, prevClose),
+      close: prevClose,
+      volume: candles.first.volume,
+    ));
+
+    for (final c in candles.skip(1)) {
+      final window = out.length >= lines ? out.sublist(out.length - lines) : out;
+      final hiMax = window.map((b) => math.max(b.open, b.close)).reduce(math.max);
+      final loMin = window.map((b) => math.min(b.open, b.close)).reduce(math.min);
+      if (isUp) {
+        if (c.close > prevClose) {
+          out.add(Candle(timestamp: c.timestamp, open: prevClose, high: c.close, low: prevClose, close: c.close, volume: c.volume));
+          prevOpen = prevClose;
+          prevClose = c.close;
+        } else if (c.close < loMin) {
+          isUp = false;
+          out.add(Candle(timestamp: c.timestamp, open: prevOpen, high: prevOpen, low: c.close, close: c.close, volume: c.volume));
+          prevOpen = prevOpen;
+          prevClose = c.close;
+        }
+      } else {
+        if (c.close < prevClose) {
+          out.add(Candle(timestamp: c.timestamp, open: prevClose, high: prevClose, low: c.close, close: c.close, volume: c.volume));
+          prevOpen = prevClose;
+          prevClose = c.close;
+        } else if (c.close > hiMax) {
+          isUp = true;
+          out.add(Candle(timestamp: c.timestamp, open: prevOpen, high: c.close, low: prevOpen, close: c.close, volume: c.volume));
+          prevClose = c.close;
+        }
+      }
+    }
+    return out;
+  }
+
+  /// Computes Simple Moving Average series over close prices.
+  static List<double?> computeSmaSeries(List<Candle> candles, {int period = 20}) {
+    final out = List<double?>.filled(candles.length, null);
+    if (candles.length < period || period <= 0) return out;
+    double sum = 0.0;
+    for (int i = 0; i < candles.length; i++) {
+      sum += candles[i].close;
+      if (i >= period) sum -= candles[i - period].close;
+      if (i >= period - 1) out[i] = sum / period;
+    }
+    return out;
+  }
+
+  /// Computes SMA over volume bars (e.g. Volume SMA 9 shown in TradingView).
+  static List<double?> computeVolumeSmaSeries(List<Candle> candles, {int period = 9}) {
+    final out = List<double?>.filled(candles.length, null);
+    if (candles.length < period || period <= 0) return out;
+    double sum = 0.0;
+    for (int i = 0; i < candles.length; i++) {
+      sum += candles[i].volume.toDouble();
+      if (i >= period) sum -= candles[i - period].volume.toDouble();
+      if (i >= period - 1) out[i] = sum / period;
+    }
+    return out;
+  }
+
+  /// Computes Arnaud Legoux Moving Average (ALMA).
+  static List<double?> computeAlmaSeries(
+    List<Candle> candles, {
+    int period = 9,
+    double offset = 0.85,
+    double sigma = 6.0,
+  }) {
+    final out = List<double?>.filled(candles.length, null);
+    if (candles.length < period || period <= 1) return out;
+    final m = offset * (period - 1);
+    final s = period / sigma;
+    final weights = List<double>.generate(period, (i) {
+      final d = i - m;
+      return math.exp(-(d * d) / (2 * s * s));
+    });
+    final wSum = weights.fold<double>(0.0, (a, b) => a + b);
+    for (int i = period - 1; i < candles.length; i++) {
+      double acc = 0.0;
+      for (int j = 0; j < period; j++) {
+        acc += candles[i - period + 1 + j].close * weights[j];
+      }
+      out[i] = acc / wSum;
+    }
+    return out;
+  }
+
+  /// Computes OHLC/4 Average Price line.
+  static List<double?> computeAveragePriceSeries(List<Candle> candles) =>
+      candles.map<double?>((c) => (c.open + c.high + c.low + c.close) / 4.0).toList();
+
+  /// Computes Bollinger Bands %B oscillator (typically 0..100%).
+  static List<double?> computeBollingerPctBSeries(
+    List<Candle> candles, {
+    int period = 20,
+    double mult = 2.0,
+  }) {
+    final bb = computeBollingerBands(candles, period: period, mult: mult);
+    return [
+      for (int i = 0; i < candles.length; i++)
+        if (bb[i] == null || (bb[i]!.upper - bb[i]!.lower).abs() < 1e-9)
+          null
+        else
+          ((candles[i].close - bb[i]!.lower) / (bb[i]!.upper - bb[i]!.lower)) * 100.0,
+    ];
+  }
+
+  /// Computes Connors RSI = (RSI(3) + StreakRSI(2) + PercentRank(ROC, 100)) / 3.
+  static List<double?> computeConnorsRsiSeries(List<Candle> candles) {
+    final out = List<double?>.filled(candles.length, null);
+    if (candles.length < 20) return out;
+    final rsi3 = computeRsiSeries(candles, period: 3);
+
+    // Streak series
+    final streakCandles = <Candle>[];
+    double streak = 0.0;
+    for (int i = 0; i < candles.length; i++) {
+      if (i > 0) {
+        if (candles[i].close > candles[i - 1].close) {
+          streak = streak >= 0 ? streak + 1 : 1;
+        } else if (candles[i].close < candles[i - 1].close) {
+          streak = streak <= 0 ? streak - 1 : -1;
+        } else {
+          streak = 0;
+        }
+      }
+      streakCandles.add(Candle(
+        timestamp: candles[i].timestamp,
+        open: streak,
+        high: streak,
+        low: streak,
+        close: streak,
+      ));
+    }
+    final streakRsi2 = computeRsiSeries(streakCandles, period: 2);
+
+    const lookback = 50;
+    for (int i = 1; i < candles.length; i++) {
+      final r3 = rsi3[i];
+      final sr2 = streakRsi2[i];
+      if (r3 == null || sr2 == null) continue;
+      final rocCurr = candles[i - 1].close > 0
+          ? (candles[i].close - candles[i - 1].close) / candles[i - 1].close
+          : 0.0;
+      final start = math.max(1, i - lookback);
+      int lessCount = 0;
+      int tot = 0;
+      for (int j = start; j < i; j++) {
+        final rocJ = candles[j - 1].close > 0
+            ? (candles[j].close - candles[j - 1].close) / candles[j - 1].close
+            : 0.0;
+        if (rocJ < rocCurr) lessCount++;
+        tot++;
+      }
+      final pctRank = tot > 0 ? (lessCount / tot) * 100.0 : 50.0;
+      out[i] = (r3 + sr2 + pctRank) / 3.0;
+    }
+    return out;
+  }
+
+  /// Computes Awesome Oscillator (SMA 5 of HL/2 minus SMA 34 of HL/2).
+  static List<double?> computeAwesomeOscillatorSeries(List<Candle> candles) {
+    final out = List<double?>.filled(candles.length, null);
+    if (candles.length < 34) return out;
+    final hl2 = candles.map((c) => (c.high + c.low) / 2.0).toList();
+    double sum5 = 0.0, sum34 = 0.0;
+    for (int i = 0; i < candles.length; i++) {
+      sum5 += hl2[i];
+      sum34 += hl2[i];
+      if (i >= 5) sum5 -= hl2[i - 5];
+      if (i >= 34) sum34 -= hl2[i - 34];
+      if (i >= 33) {
+        out[i] = (sum5 / 5.0) - (sum34 / 34.0);
+      }
+    }
+    return out;
+  }
+
+  /// Computes Aroon Up/Down (0..100).
+  static List<({double up, double down})?> computeAroonSeries(
+    List<Candle> candles, {
+    int period = 14,
+  }) {
+    final out = List<({double up, double down})?>.filled(candles.length, null);
+    if (candles.length <= period) return out;
+    for (int i = period; i < candles.length; i++) {
+      int hiAgo = 0;
+      int loAgo = 0;
+      double hiVal = -double.infinity;
+      double loVal = double.infinity;
+      for (int k = 0; k <= period; k++) {
+        final c = candles[i - k];
+        if (c.high > hiVal) {
+          hiVal = c.high;
+          hiAgo = k;
+        }
+        if (c.low < loVal) {
+          loVal = c.low;
+          loAgo = k;
+        }
+      }
+      out[i] = (
+        up: ((period - hiAgo) / period) * 100.0,
+        down: ((period - loAgo) / period) * 100.0,
+      );
+    }
+    return out;
+  }
+
+  /// Computes Accumulation/Distribution line.
+  static List<double?> computeAccumDistSeries(List<Candle> candles) {
+    final out = List<double?>.filled(candles.length, null);
+    double ad = 0.0;
+    for (int i = 0; i < candles.length; i++) {
+      final c = candles[i];
+      final span = c.high - c.low;
+      final mfm = span > 0 ? (((c.close - c.low) - (c.high - c.close)) / span) : 0.0;
+      ad += mfm * (c.volume > 0 ? c.volume.toDouble() : 1.0);
+      out[i] = ad;
+    }
+    return out;
+  }
+
+  /// Computes Accumulative Swing Index (Welles Wilder).
+  static List<double?> computeAsiSeries(List<Candle> candles) {
+    final out = List<double?>.filled(candles.length, null);
+    if (candles.length < 2) return out;
+    double asi = 0.0;
+    out[0] = 0.0;
+    for (int i = 1; i < candles.length; i++) {
+      final c = candles[i];
+      final p = candles[i - 1];
+      final a = (c.high - p.close).abs();
+      final b = (c.low - p.close).abs();
+      final cRange = (c.high - c.low).abs();
+      final d = (p.close - p.open).abs();
+      final r = (a >= b && a >= cRange)
+          ? a - 0.5 * b + 0.25 * d
+          : ((b >= a && b >= cRange) ? b - 0.5 * a + 0.25 * d : cRange + 0.25 * d);
+      final k = math.max(a, b);
+      final limit = math.max(0.01, p.close * 0.10);
+      final si = (r > 0)
+          ? 50.0 * (((c.close - p.close) + 0.5 * (c.close - c.open) + 0.25 * (p.close - p.open)) / r) * (k / limit)
+          : 0.0;
+      asi += si;
+      out[i] = asi;
+    }
+    return out;
+  }
+
+  /// Computes Balance of Power (-1..+1 scaled *100).
+  static List<double?> computeBalanceOfPowerSeries(List<Candle> candles) => [
+        for (final c in candles)
+          (c.high - c.low).abs() > 1e-9 ? ((c.close - c.open) / (c.high - c.low)) * 100.0 : 0.0,
+      ];
 }

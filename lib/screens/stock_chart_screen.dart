@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/demo_trading/demo_trading_service.dart';
@@ -17,6 +18,7 @@ import '../models/technical_alert.dart';
 import '../providers/portfolio_providers.dart';
 import '../widgets/confirm_delete_dialog.dart';
 import '../widgets/interactive_candle_chart.dart';
+import '../widgets/tradingview_sheets.dart';
 import 'alerts_screen.dart';
 
 /// Pro TradingView-style Candlestick, Heikin Ashi, BB, VWAP, EMA, RSI & MACD chart widget.
@@ -26,6 +28,9 @@ class StockChartCard extends ConsumerStatefulWidget {
   final AlertTimeframe initialTimeframe;
   final double? avgBuyPrice;
   final bool isFullScreen;
+  final VoidCallback? onOpenMarketPicker;
+  final VoidCallback? onOpenChain;
+  final Widget? topHeaderStrip;
 
   const StockChartCard({
     super.key,
@@ -34,6 +39,9 @@ class StockChartCard extends ConsumerStatefulWidget {
     this.initialTimeframe = AlertTimeframe.m1,
     this.avgBuyPrice,
     this.isFullScreen = false,
+    this.onOpenMarketPicker,
+    this.onOpenChain,
+    this.topHeaderStrip,
   });
 
   @override
@@ -41,9 +49,12 @@ class StockChartCard extends ConsumerStatefulWidget {
 }
 
 class _StockChartCardState extends ConsumerState<StockChartCard> {
-  late AlertTimeframe _timeframe;
+  late ChartIntervalOption _intervalOpt;
+  AlertTimeframe get _timeframe => _intervalOpt.fetchTimeframe;
   late bool _isDarkTheme;
   ChartStyle _chartStyle = ChartStyle.candles;
+  ChartYScaleMode _yScaleMode = ChartYScaleMode.regular;
+  final InteractiveCandleChartController _chartController = InteractiveCandleChartController();
   bool _showBollinger = false;
   bool _showVwap = false;
   bool _showSuperTrend = false;
@@ -57,6 +68,16 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
   bool _showStochRsi = false;
   bool _showVolume = true;
   bool _autoRefresh = true;
+  bool _showDrawingBar = false;
+  bool _magnetEnabled = false;
+  bool _drawingsLocked = false;
+  bool _drawingsHidden = false;
+  bool _scalperMode = false;
+  bool _isLandscape = false;
+  final Set<String> _extraTvIndicators = {};
+  final Set<String> _favTimeframes = {'1m', '5m', '15m', '1d'};
+  final Set<String> _favChartStyles = {'candles', 'heikinAshi', 'line'};
+  final Set<String> _favIndicators = {'rsi', 'volume', 'ema_20'};
   final Set<int> _selectedEmas = {9, 21};
   final List<int> _availableEmas = [9, 20, 21, 50, 200];
   final Map<int, Color> _customEmaColors = {};
@@ -70,6 +91,8 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
   bool _isLoading = true;
   String? _errorMsg;
   Timer? _liveTimer;
+  Timer? _clockTimer;
+  DateTime _nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
 
   static const String _kChartPrefsKey = 'pro_chart_indicator_prefs_v1';
 
@@ -81,8 +104,8 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
   @override
   void initState() {
     super.initState();
-    _timeframe = widget.initialTimeframe;
-    _isDarkTheme = widget.isFullScreen;
+    _intervalOpt = ChartIntervalOption.fromTimeframe(widget.initialTimeframe);
+    _isDarkTheme = false; // Crisp Groww TradingView Light mode default (Dark toggle in menu)
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       DemoTradingService.instance.ensureLoaded();
       _loadSavedChartPrefs();
@@ -93,6 +116,13 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
         _liveTimer = Timer.periodic(const Duration(seconds: 12), (_) {
           if (_autoRefresh && mounted) {
             _loadCandles(silent: true);
+          }
+        });
+        _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+          if (mounted) {
+            setState(() {
+              _nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+            });
           }
         });
       }
@@ -180,6 +210,33 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
           }
           _availableEmas.sort();
         }
+        if (map['style'] is String) {
+          _chartStyle = ChartStyle.values.firstWhere(
+            (s) => s.name == map['style'],
+            orElse: () => ChartStyle.candles,
+          );
+        }
+        if (map['extraInd'] is List) {
+          _extraTvIndicators
+            ..clear()
+            ..addAll((map['extraInd'] as List).map((e) => e.toString()));
+        }
+        if (map['favTf'] is List) {
+          _favTimeframes
+            ..clear()
+            ..addAll((map['favTf'] as List).map((e) => e.toString()));
+        }
+        if (map['favStyle'] is List) {
+          _favChartStyles
+            ..clear()
+            ..addAll((map['favStyle'] as List).map((e) => e.toString()));
+        }
+        if (map['favInd'] is List) {
+          _favIndicators
+            ..clear()
+            ..addAll((map['favInd'] as List).map((e) => e.toString()));
+        }
+        if (map['dark'] is bool) _isDarkTheme = map['dark'] as bool;
         if (map['emaColors'] is Map) {
           _customEmaColors.clear();
           (map['emaColors'] as Map).forEach((k, v) {
@@ -212,12 +269,245 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
           'adx': _showAdx,
           'stoch': _showStochRsi,
           'vol': _showVolume,
+          'style': _chartStyle.name,
+          'dark': _isDarkTheme,
+          'extraInd': _extraTvIndicators.toList(),
+          'favTf': _favTimeframes.toList(),
+          'favStyle': _favChartStyles.toList(),
+          'favInd': _favIndicators.toList(),
           'emas': _selectedEmas.toList(),
           'availEmas': _availableEmas,
           'emaColors': {for (final e in _customEmaColors.entries) '${e.key}': e.value.toARGB32()},
         }),
       );
     } catch (_) {}
+  }
+
+  Set<String> _activeIndicatorIds() {
+    final ids = <String>{..._extraTvIndicators};
+    if (_showBollinger) ids.add('bb');
+    if (_showVwap) ids.add('vwap');
+    if (_showSuperTrend) ids.add('supertrend');
+    if (_showPivots) ids.add('pivots');
+    if (_showFibonacci) ids.add('fib');
+    if (_showPatterns) ids.add('patterns');
+    if (_showVolumeProfile) ids.add('vpvr');
+    if (_showRsi) ids.add('rsi');
+    if (_showMacd) ids.add('macd');
+    if (_showAdx) ids.add('adx');
+    if (_showStochRsi) ids.add('stoch_rsi');
+    if (_showVolume) ids.add('volume');
+    for (final p in _selectedEmas) {
+      ids.add('ema_$p');
+    }
+    return ids;
+  }
+
+  void _toggleTvIndicator(String id) {
+    setState(() {
+      switch (id) {
+        case 'bb':
+          _showBollinger = !_showBollinger;
+          break;
+        case 'vwap':
+          _showVwap = !_showVwap;
+          break;
+        case 'supertrend':
+          _showSuperTrend = !_showSuperTrend;
+          break;
+        case 'pivots':
+          _showPivots = !_showPivots;
+          break;
+        case 'fib':
+          _showFibonacci = !_showFibonacci;
+          break;
+        case 'patterns':
+          _showPatterns = !_showPatterns;
+          break;
+        case 'vpvr':
+          _showVolumeProfile = !_showVolumeProfile;
+          break;
+        case 'rsi':
+          _showRsi = !_showRsi;
+          break;
+        case 'macd':
+          _showMacd = !_showMacd;
+          break;
+        case 'adx':
+          _showAdx = !_showAdx;
+          break;
+        case 'stoch_rsi':
+          _showStochRsi = !_showStochRsi;
+          break;
+        case 'volume':
+          _showVolume = !_showVolume;
+          break;
+        default:
+          if (id.startsWith('ema_')) {
+            final p = int.tryParse(id.substring(4));
+            if (p != null) {
+              if (!_availableEmas.contains(p)) _availableEmas.add(p);
+              if (!_selectedEmas.remove(p)) _selectedEmas.add(p);
+            }
+          } else {
+            if (!_extraTvIndicators.remove(id)) _extraTvIndicators.add(id);
+          }
+      }
+    });
+    _saveChartPrefs();
+  }
+
+  List<({String name, Color color, List<double?> values})> _computeExtraOverlays() {
+    if (_candles.isEmpty) return const [];
+    final out = <({String name, Color color, List<double?> values})>[];
+    if (_extraTvIndicators.contains('sma_20')) {
+      out.add((name: 'SMA 20', color: const Color(0xFF2962FF), values: TechnicalIndicators.computeSmaSeries(_candles, period: 20)));
+    }
+    if (_extraTvIndicators.contains('alma')) {
+      out.add((name: 'ALMA', color: const Color(0xFF06B6D4), values: TechnicalIndicators.computeAlmaSeries(_candles)));
+    }
+    if (_extraTvIndicators.contains('avg_price')) {
+      out.add((name: 'Avg Price', color: const Color(0xFFF59E0B), values: TechnicalIndicators.computeAveragePriceSeries(_candles)));
+    }
+    return out;
+  }
+
+  List<({String name, Color color, List<double?> values, double? zeroLine})> _computeExtraSubPanes() {
+    if (_candles.isEmpty) return const [];
+    final out = <({String name, Color color, List<double?> values, double? zeroLine})>[];
+    if (_extraTvIndicators.contains('connors_rsi')) {
+      out.add((name: 'Connors RSI', color: const Color(0xFF7E57C2), values: TechnicalIndicators.computeConnorsRsiSeries(_candles), zeroLine: 50.0));
+    }
+    if (_extraTvIndicators.contains('ao')) {
+      out.add((name: 'Awesome Osc', color: const Color(0xFF089981), values: TechnicalIndicators.computeAwesomeOscillatorSeries(_candles), zeroLine: 0.0));
+    }
+    if (_extraTvIndicators.contains('atr')) {
+      out.add((name: 'ATR(14)', color: const Color(0xFF0284C7), values: TechnicalIndicators.computeAtrSeries(_candles), zeroLine: null));
+    }
+    if (_extraTvIndicators.contains('bb_pctb')) {
+      out.add((name: 'BB %B', color: const Color(0xFF2962FF), values: TechnicalIndicators.computeBollingerPctBSeries(_candles), zeroLine: 50.0));
+    }
+    if (_extraTvIndicators.contains('aroon')) {
+      final ar = TechnicalIndicators.computeAroonSeries(_candles);
+      out.add((name: 'Aroon Up', color: const Color(0xFF089981), values: ar.map((e) => e?.up).toList(), zeroLine: 50.0));
+    }
+    if (_extraTvIndicators.contains('ad')) {
+      out.add((name: 'Acc/Dist', color: const Color(0xFF0EA5E9), values: TechnicalIndicators.computeAccumDistSeries(_candles), zeroLine: null));
+    }
+    if (_extraTvIndicators.contains('asi')) {
+      out.add((name: 'ASI', color: const Color(0xFFEC4899), values: TechnicalIndicators.computeAsiSeries(_candles), zeroLine: 0.0));
+    }
+    if (_extraTvIndicators.contains('bop') || _extraTvIndicators.contains('adv_dec')) {
+      out.add((name: 'BoP', color: const Color(0xFFF59E0B), values: TechnicalIndicators.computeBalanceOfPowerSeries(_candles), zeroLine: 0.0));
+    }
+    return out;
+  }
+
+  Future<String?> _promptTextLabel() async {
+    final ctrl = TextEditingController();
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Chart Note', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'e.g. Breakout Zone, Support...',
+            border: OutlineInputBorder(),
+            isDense: true,
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Place Text')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return res;
+  }
+
+  Future<void> _executeInstantScalpOrder(DemoTradeType side, String cleanSym, String currSym) async {
+    final ltp = _candles.isNotEmpty ? _candles.last.close : 0.0;
+    if (ltp <= 0) return;
+    final qty = _riskReward?.quantity ?? 10;
+    try {
+      await DemoTradingService.instance.executeOrder(
+        symbol: cleanSym,
+        displayName: cleanSym,
+        assetClass: DemoAssetClass.stock,
+        tradeType: side,
+        productType: DemoProductType.mis,
+        qty: qty,
+        lots: qty,
+        lotSize: 1,
+        entryPrice: ltp,
+      );
+      if (!mounted) return;
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Scalper ${side == DemoTradeType.buy ? "BUY" : "SELL"} $qty $cleanSym @ $currSym${ltp.toStringAsFixed(2)}',
+          ),
+          backgroundColor: side == DemoTradeType.buy ? const Color(0xFF089981) : const Color(0xFFF23645),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+  }
+
+  Future<void> _openDateRangeSheet() async {
+    final choice = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: Text('Date Range (Visible Window)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+            ),
+            for (final item in const [
+              (label: '1D  (Last 25 bars)', bars: 25),
+              (label: '5D  (Last 50 bars)', bars: 50),
+              (label: '1M  (Last 85 bars)', bars: 85),
+              (label: '3M  (Last 130 bars)', bars: 130),
+              (label: '1Y  (All loaded candles)', bars: 220),
+            ])
+              ListTile(
+                title: Text(item.label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                onTap: () => Navigator.pop(ctx, item.bars),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (choice != null) {
+      _chartController.setVisibleBars(choice);
+    }
+  }
+
+  void _toggleOrientation() {
+    setState(() => _isLandscape = !_isLandscape);
+    if (_isLandscape) {
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    } else {
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+      ]);
+    }
   }
 
   Future<void> _showEmaCustomizerDialog(int period) async {
@@ -357,6 +647,13 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
   @override
   void dispose() {
     _liveTimer?.cancel();
+    _clockTimer?.cancel();
+    if (_isLandscape) {
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+      ]);
+    }
     super.dispose();
   }
 
@@ -370,6 +667,10 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
 
   Future<void> _loadCandles({bool silent = false}) async {
     if (!mounted) return;
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      if (!silent) setState(() => _isLoading = false);
+      return;
+    }
     if (!silent) {
       setState(() {
         _isLoading = true;
@@ -383,11 +684,14 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
       final exchange = widget.exchange != 'NSE'
           ? widget.exchange
           : (clean == 'SENSEX' ? 'BSE' : 'NSE');
-      final list = await priceSvc.fetchHistoricalCandles(
+      final rawList = await priceSvc.fetchHistoricalCandles(
         clean,
         _timeframe,
         exchange: exchange,
       );
+      final list = _intervalOpt.resampleMinutes > 0
+          ? TechnicalIndicators.resampleCandles(rawList, _intervalOpt.resampleMinutes)
+          : rawList;
       if (!mounted) return;
       setState(() {
         _candles = list;
@@ -808,9 +1112,21 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
       ..._customLevels,
     ];
 
-    final chartHeight = widget.isFullScreen
-        ? math.max(360.0, MediaQuery.sizeOf(context).height * 0.56)
-        : 310.0;
+    final extraOverlays = _computeExtraOverlays();
+    final extraSubPanes = _computeExtraSubPanes();
+
+    if (widget.isFullScreen) {
+      return _buildGrowwTradingViewFullScreen(
+        context,
+        cleanSym: cleanSym,
+        currSym: currSym,
+        refLines: refLines,
+        extraOverlays: extraOverlays,
+        extraSubPanes: extraSubPanes,
+      );
+    }
+
+    const chartHeight = 310.0;
 
     final cardBg = _isDarkTheme ? const Color(0xFF0F172A) : Colors.white;
     final cardBorder = _isDarkTheme ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
@@ -862,17 +1178,26 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
                       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: titleColor),
                     ),
                   ),
-                  // Chart Style Dropdown Pill
-                  PopupMenuButton<ChartStyle>(
-                    tooltip: 'Candle Style',
-                    initialValue: _chartStyle,
-                    onSelected: (s) => setState(() => _chartStyle = s),
-                    itemBuilder: (_) => ChartStyle.values
-                        .map((s) => PopupMenuItem(
-                              value: s,
-                              child: Text(s.label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                            ))
-                        .toList(),
+                  // Chart Style Picker (All 13 TradingView Chart Types)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () async {
+                      final picked = await showTvChartTypeSheet(
+                        context,
+                        selected: _chartStyle,
+                        favorites: _favChartStyles,
+                        onToggleFavorite: (id) {
+                          setState(() {
+                            if (!_favChartStyles.remove(id)) _favChartStyles.add(id);
+                          });
+                          _saveChartPrefs();
+                        },
+                      );
+                      if (picked != null && mounted) {
+                        setState(() => _chartStyle = picked);
+                        _saveChartPrefs();
+                      }
+                    },
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
@@ -882,7 +1207,7 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.candlestick_chart_outlined, size: 14, color: titleColor),
+                          Icon(iconForChartStyle(_chartStyle), size: 14, color: titleColor),
                           const SizedBox(width: 4),
                           Text(
                             _chartStyle.label,
@@ -891,6 +1216,25 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
                           Icon(Icons.arrow_drop_down, size: 15, color: titleColor),
                         ],
                       ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    icon: Icon(Icons.functions_rounded, size: 18, color: titleColor),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                    tooltip: 'Search TradingView Indicators',
+                    onPressed: () => showTvIndicatorsSheet(
+                      context,
+                      activeIds: _activeIndicatorIds(),
+                      favoriteIds: _favIndicators,
+                      onToggleIndicator: _toggleTvIndicator,
+                      onToggleFavorite: (id) {
+                        setState(() {
+                          if (!_favIndicators.remove(id)) _favIndicators.add(id);
+                        });
+                        _saveChartPrefs();
+                      },
                     ),
                   ),
                   const SizedBox(width: 4),
@@ -949,7 +1293,7 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
                           borderRadius: BorderRadius.circular(6),
                           onTap: () {
                             if (_timeframe == tf) return;
-                            setState(() => _timeframe = tf);
+                            setState(() => _intervalOpt = ChartIntervalOption.fromTimeframe(tf));
                             _loadCandles();
                           },
                           child: Container(
@@ -1323,7 +1667,7 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
                               borderRadius: BorderRadius.circular(6),
                               onTap: () {
                                 if (_timeframe != tf) {
-                                  setState(() => _timeframe = tf);
+                                  setState(() => _intervalOpt = ChartIntervalOption.fromTimeframe(tf));
                                   _loadCandles();
                                 }
                               },
@@ -1396,6 +1740,8 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
                 InteractiveCandleChart(
                   candles: _candles,
                   chartStyle: _chartStyle,
+                  yScaleMode: _yScaleMode,
+                  controller: _chartController,
                   emaPeriods: Set<int>.from(_selectedEmas),
                   customEmaColors: Map<int, Color>.from(_customEmaColors),
                   showBollinger: _showBollinger,
@@ -1410,6 +1756,8 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
                   showAdxPane: _showAdx,
                   showStochRsiPane: _showStochRsi,
                   showVolume: _showVolume,
+                  extraOverlaySeries: extraOverlays,
+                  extraSubPanes: extraSubPanes,
                   isDarkTheme: _isDarkTheme,
                   watermarkText: cleanSym,
                   currencySymbol: currSym,
@@ -1417,6 +1765,10 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
                   riskReward: _riskReward,
                   activeTool: _activeTool,
                   drawings: _drawings,
+                  magnetEnabled: _magnetEnabled,
+                  drawingsLocked: _drawingsLocked,
+                  drawingsHidden: _drawingsHidden,
+                  onPromptTextLabel: _promptTextLabel,
                   onDrawingAdded: (d) {
                     setState(() {
                       _drawings = [..._drawings, d];
@@ -1582,6 +1934,637 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
           ),
         ],
       ],
+    );
+  }
+
+  Widget _buildGrowwTradingViewFullScreen(
+    BuildContext context, {
+    required String cleanSym,
+    required String currSym,
+    required List<ChartPriceLine> refLines,
+    required List<({String name, Color color, List<double?> values})> extraOverlays,
+    required List<({String name, Color color, List<double?> values, double? zeroLine})> extraSubPanes,
+  }) {
+    final bg = _isDarkTheme ? const Color(0xFF0B1220) : Colors.white;
+    final barBg = _isDarkTheme ? const Color(0xFF0F172A) : Colors.white;
+    final dividerCol = _isDarkTheme ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
+    final iconCol = _isDarkTheme ? const Color(0xFFE2E8F0) : const Color(0xFF334155);
+    final subTextCol = _isDarkTheme ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+    final clockStr =
+        '${_nowIst.hour.toString().padLeft(2, '0')}:${_nowIst.minute.toString().padLeft(2, '0')}:${_nowIst.second.toString().padLeft(2, '0')} (UTC+5:30)';
+    final cashBal = DemoTradingService.instance.availableCash;
+
+    return Container(
+      color: bg,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 1. Top Groww TradingView Action Bar (<-  D  Candles  fx  Pencil  Rotate  ⋮)
+          Container(
+            height: 48,
+            color: barBg,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(
+              children: [
+                IconButton(
+                  icon: Icon(Icons.arrow_back_rounded, color: iconCol, size: 22),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  tooltip: 'Back',
+                ),
+                // Timeframe Picker Button
+                InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () async {
+                    final opt = await showTvTimeframeSheet(
+                      context,
+                      selected: _intervalOpt,
+                      favorites: _favTimeframes,
+                      onToggleFavorite: (id) {
+                        setState(() {
+                          if (!_favTimeframes.remove(id)) _favTimeframes.add(id);
+                        });
+                        _saveChartPrefs();
+                      },
+                    );
+                    if (opt != null && mounted) {
+                      setState(() => _intervalOpt = opt);
+                      _loadCandles();
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    child: Text(
+                      _intervalOpt.shortLabel,
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: iconCol),
+                    ),
+                  ),
+                ),
+                // Chart Type Icon (13 Styles)
+                IconButton(
+                  icon: Icon(iconForChartStyle(_chartStyle), color: iconCol, size: 21),
+                  tooltip: 'Chart Types (${_chartStyle.label})',
+                  onPressed: () async {
+                    final picked = await showTvChartTypeSheet(
+                      context,
+                      selected: _chartStyle,
+                      favorites: _favChartStyles,
+                      onToggleFavorite: (id) {
+                        setState(() {
+                          if (!_favChartStyles.remove(id)) _favChartStyles.add(id);
+                        });
+                        _saveChartPrefs();
+                      },
+                    );
+                    if (picked != null && mounted) {
+                      setState(() => _chartStyle = picked);
+                      _saveChartPrefs();
+                    }
+                  },
+                ),
+                // fx Indicators Icon
+                IconButton(
+                  icon: Text(
+                    'fx',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontStyle: FontStyle.italic,
+                      fontWeight: FontWeight.w700,
+                      color: iconCol,
+                    ),
+                  ),
+                  tooltip: 'Indicators',
+                  onPressed: () => showTvIndicatorsSheet(
+                    context,
+                    activeIds: _activeIndicatorIds(),
+                    favoriteIds: _favIndicators,
+                    onToggleIndicator: _toggleTvIndicator,
+                    onToggleFavorite: (id) {
+                      setState(() {
+                        if (!_favIndicators.remove(id)) _favIndicators.add(id);
+                      });
+                      _saveChartPrefs();
+                    },
+                  ),
+                ),
+                // Pencil (Drawing Toolbar Toggle)
+                IconButton(
+                  icon: Icon(
+                    Icons.edit_rounded,
+                    color: _showDrawingBar ? const Color(0xFF2962FF) : iconCol,
+                    size: 20,
+                  ),
+                  tooltip: 'Drawing Tools',
+                  onPressed: () => setState(() {
+                    _showDrawingBar = !_showDrawingBar;
+                    if (!_showDrawingBar) _activeTool = ChartDrawingTool.none;
+                  }),
+                ),
+                // Rotate / Full Landscape Toggle
+                IconButton(
+                  icon: Icon(
+                    Icons.screen_rotation_rounded,
+                    color: _isLandscape ? const Color(0xFF2962FF) : iconCol,
+                    size: 20,
+                  ),
+                  tooltip: 'Rotate Screen',
+                  onPressed: _toggleOrientation,
+                ),
+                const Spacer(),
+                // Overflow Options Menu (Theme, Market Search, Set Alert, Level, R:R, Signals)
+                PopupMenuButton<String>(
+                  icon: Icon(Icons.more_vert_rounded, color: iconCol),
+                  onSelected: (v) {
+                    if (v == 'theme') {
+                      setState(() => _isDarkTheme = !_isDarkTheme);
+                      _saveChartPrefs();
+                    } else if (v == 'auto_refresh') {
+                      setState(() => _autoRefresh = !_autoRefresh);
+                    } else if (v == 'search') {
+                      widget.onOpenMarketPicker?.call();
+                    } else if (v == 'alert') {
+                      showCreateTechnicalAlertSheet(
+                        context,
+                        ref,
+                        initialSymbol: cleanSym,
+                        initialExchange: widget.exchange,
+                      );
+                    } else if (v == 'level') {
+                      _promptAddCustomLevel();
+                    } else if (v == 'rr') {
+                      _openRiskRewardCalculatorSheet(currSym);
+                    } else if (v == 'reload') {
+                      _loadCandles();
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'search', child: Text('Switch Stock / Crypto / US')),
+                    PopupMenuItem(
+                      value: 'theme',
+                      child: Text(_isDarkTheme ? 'Switch to Groww Light Theme' : 'Switch to Dark Pro Theme'),
+                    ),
+                    const PopupMenuItem(value: 'alert', child: Text('+ Set Price / RSI Alert')),
+                    const PopupMenuItem(value: 'level', child: Text('+ Add Horizontal Level')),
+                    const PopupMenuItem(value: 'rr', child: Text('Position Size & R:R Tool')),
+                    PopupMenuItem(
+                      value: 'auto_refresh',
+                      child: Text(_autoRefresh ? 'Pause Auto Refresh (12s)' : 'Resume Auto Refresh'),
+                    ),
+                    const PopupMenuItem(value: 'reload', child: Text('Reload Chart Candles')),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: dividerCol),
+
+          if (widget.topHeaderStrip != null) ...[
+            widget.topHeaderStrip!,
+            Divider(height: 1, color: dividerCol),
+          ],
+
+          // 2. Main Area: Collapsible Left Drawing Toolbar + TradingView Interactive Chart
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_showDrawingBar)
+                  _buildLeftDrawingToolbar(
+                    barBg: barBg,
+                    borderCol: dividerCol,
+                    iconCol: iconCol,
+                  ),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (_, box) {
+                      final canvasH = math.max(220.0, box.maxHeight);
+                      if (_isLoading) {
+                        return const Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              CircularProgressIndicator(color: Color(0xFF089981)),
+                              SizedBox(height: 8),
+                              Text('Loading live chart candles...', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                            ],
+                          ),
+                        );
+                      }
+                      if (_candles.isEmpty) {
+                        return Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.candlestick_chart_outlined, size: 36, color: Colors.grey.shade400),
+                              const SizedBox(height: 6),
+                              Text(_errorMsg ?? 'No candles loaded yet.', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                              const SizedBox(height: 8),
+                              OutlinedButton.icon(
+                                onPressed: _loadCandles,
+                                icon: const Icon(Icons.refresh_rounded, size: 15),
+                                label: const Text('Retry', style: TextStyle(fontSize: 12)),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+                      return InteractiveCandleChart(
+                        candles: _candles,
+                        chartStyle: _chartStyle,
+                        yScaleMode: _yScaleMode,
+                        controller: _chartController,
+                        emaPeriods: Set<int>.from(_selectedEmas),
+                        customEmaColors: Map<int, Color>.from(_customEmaColors),
+                        showBollinger: _showBollinger,
+                        showVwap: _showVwap,
+                        showSuperTrend: _showSuperTrend,
+                        showPivots: _showPivots,
+                        showFibonacci: _showFibonacci,
+                        showPatterns: _showPatterns,
+                        showVolumeProfile: _showVolumeProfile,
+                        showRsiPane: _showRsi,
+                        showMacdPane: _showMacd,
+                        showAdxPane: _showAdx,
+                        showStochRsiPane: _showStochRsi,
+                        showVolume: _showVolume,
+                        extraOverlaySeries: extraOverlays,
+                        extraSubPanes: extraSubPanes,
+                        isDarkTheme: _isDarkTheme,
+                        showCompactHeader: false,
+                        inChartTitle: '$cleanSym · ${_intervalOpt.shortLabel} · ${widget.exchange}',
+                        watermarkText: cleanSym,
+                        currencySymbol: currSym,
+                        referenceLines: refLines,
+                        riskReward: _riskReward,
+                        activeTool: _activeTool,
+                        drawings: _drawings,
+                        magnetEnabled: _magnetEnabled,
+                        drawingsLocked: _drawingsLocked,
+                        drawingsHidden: _drawingsHidden,
+                        onPromptTextLabel: _promptTextLabel,
+                        onDrawingAdded: (d) {
+                          setState(() {
+                            _drawings = [..._drawings, d];
+                          });
+                          _saveDrawings();
+                        },
+                        height: canvasH,
+                        onSetAlertAtPrice: (_) => showCreateTechnicalAlertSheet(
+                          context,
+                          ref,
+                          initialSymbol: cleanSym,
+                          initialExchange: widget.exchange,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // 3. Bottom Date Range + IST Clock + % | log | auto Scale Bar
+          Container(
+            height: 34,
+            decoration: BoxDecoration(
+              color: barBg,
+              border: Border(top: BorderSide(color: dividerCol), bottom: BorderSide(color: dividerCol)),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                InkWell(
+                  onTap: _openDateRangeSheet,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('Date Range', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: iconCol)),
+                      Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: iconCol),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      clockStr,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: subTextCol),
+                    ),
+                  ),
+                ),
+                InkWell(
+                  onTap: () => setState(() {
+                    _yScaleMode = _yScaleMode == ChartYScaleMode.percentage
+                        ? ChartYScaleMode.regular
+                        : ChartYScaleMode.percentage;
+                  }),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Text(
+                      '%',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: _yScaleMode == ChartYScaleMode.percentage ? const Color(0xFF2962FF) : iconCol,
+                      ),
+                    ),
+                  ),
+                ),
+                InkWell(
+                  onTap: () => setState(() {
+                    _yScaleMode = _yScaleMode == ChartYScaleMode.logarithmic
+                        ? ChartYScaleMode.regular
+                        : ChartYScaleMode.logarithmic;
+                  }),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Text(
+                      'log',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: _yScaleMode == ChartYScaleMode.logarithmic ? const Color(0xFF2962FF) : iconCol,
+                      ),
+                    ),
+                  ),
+                ),
+                InkWell(
+                  onTap: () {
+                    setState(() => _yScaleMode = ChartYScaleMode.regular);
+                    _chartController.resetView();
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Text(
+                      'auto',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: _yScaleMode == ChartYScaleMode.regular ? const Color(0xFF2962FF) : iconCol,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // 4. Bottom Sell / Buy Buttons + Stocks ₹ Balance + Chain + Scalper Switch
+          Container(
+            color: barBg,
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 42,
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFFF23645),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          onPressed: _candles.isEmpty
+                              ? null
+                              : () => _scalperMode
+                                  ? _executeInstantScalpOrder(DemoTradeType.sell, cleanSym, currSym)
+                                  : _openQuickPaperOrderSheet(DemoTradeType.sell, cleanSym, currSym),
+                          child: const Text('Sell', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: SizedBox(
+                        height: 42,
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF089981),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          onPressed: _candles.isEmpty
+                              ? null
+                              : () => _scalperMode
+                                  ? _executeInstantScalpOrder(DemoTradeType.buy, cleanSym, currSym)
+                                  : _openQuickPaperOrderSheet(DemoTradeType.buy, cleanSym, currSym),
+                          child: const Text('Buy', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    InkWell(
+                      onTap: widget.onOpenMarketPicker,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('Stocks', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: iconCol)),
+                          Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: iconCol),
+                          const SizedBox(width: 4),
+                          Text(
+                            formatInr(cashBal),
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: iconCol),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: widget.onOpenChain ?? widget.onOpenMarketPicker,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: dividerCol),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.link_rounded, size: 14, color: iconCol),
+                            const SizedBox(width: 4),
+                            Text('Chain', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: iconCol)),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.only(left: 10, right: 4),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: _scalperMode ? const Color(0xFF089981) : dividerCol),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Scalper',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: _scalperMode ? const Color(0xFF089981) : iconCol,
+                            ),
+                          ),
+                          SizedBox(
+                            height: 28,
+                            child: Transform.scale(
+                              scale: 0.72,
+                              child: Switch(
+                                value: _scalperMode,
+                                activeThumbColor: const Color(0xFF089981),
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                onChanged: (v) => setState(() => _scalperMode = v),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLeftDrawingToolbar({
+    required Color barBg,
+    required Color borderCol,
+    required Color iconCol,
+  }) {
+    Widget toolBtn({
+      required IconData icon,
+      required String tip,
+      required bool active,
+      required VoidCallback onTap,
+      Color? activeColor,
+    }) {
+      final col = active ? (activeColor ?? const Color(0xFF2962FF)) : iconCol;
+      return Tooltip(
+        message: tip,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            width: 42,
+            height: 36,
+            color: active ? col.withValues(alpha: 0.12) : Colors.transparent,
+            child: Icon(icon, size: 19, color: col),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      width: 44,
+      decoration: BoxDecoration(
+        color: barBg,
+        border: Border(right: BorderSide(color: borderCol)),
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          children: [
+            toolBtn(
+              icon: Icons.add,
+              tip: 'Crosshair / Pan',
+              active: _activeTool == ChartDrawingTool.none,
+              onTap: () => setState(() => _activeTool = ChartDrawingTool.none),
+            ),
+            toolBtn(
+              icon: Icons.timeline_rounded,
+              tip: 'Trend Line',
+              active: _activeTool == ChartDrawingTool.trendline,
+              onTap: () => setState(() => _activeTool = ChartDrawingTool.trendline),
+            ),
+            toolBtn(
+              icon: Icons.horizontal_rule_rounded,
+              tip: 'Horizontal Line',
+              active: _activeTool == ChartDrawingTool.horizontal,
+              onTap: () => setState(() => _activeTool = ChartDrawingTool.horizontal),
+            ),
+            toolBtn(
+              icon: Icons.stacked_line_chart_rounded,
+              tip: 'Fib Retracement',
+              active: _activeTool == ChartDrawingTool.fibRetracement,
+              onTap: () => setState(() => _activeTool = ChartDrawingTool.fibRetracement),
+            ),
+            toolBtn(
+              icon: Icons.brush_outlined,
+              tip: 'Brush',
+              active: _activeTool == ChartDrawingTool.brush,
+              onTap: () => setState(() => _activeTool = ChartDrawingTool.brush),
+            ),
+            toolBtn(
+              icon: Icons.title_rounded,
+              tip: 'Text Note',
+              active: _activeTool == ChartDrawingTool.text,
+              onTap: () => setState(() => _activeTool = ChartDrawingTool.text),
+            ),
+            toolBtn(
+              icon: Icons.crop_square_outlined,
+              tip: 'Price Zone Box',
+              active: _activeTool == ChartDrawingTool.rectangle,
+              onTap: () => setState(() => _activeTool = ChartDrawingTool.rectangle),
+            ),
+            toolBtn(
+              icon: Icons.straighten_rounded,
+              tip: 'Measure Ruler %',
+              active: _activeTool == ChartDrawingTool.ruler,
+              onTap: () => setState(() => _activeTool = ChartDrawingTool.ruler),
+            ),
+            const Divider(height: 8),
+            toolBtn(
+              icon: Icons.zoom_in_rounded,
+              tip: 'Zoom In',
+              active: false,
+              onTap: _chartController.zoomIn,
+            ),
+            toolBtn(
+              icon: Icons.u_turn_left_rounded,
+              tip: 'Magnet Snap OHLC',
+              active: _magnetEnabled,
+              onTap: () => setState(() => _magnetEnabled = !_magnetEnabled),
+            ),
+            toolBtn(
+              icon: _drawingsLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
+              tip: _drawingsLocked ? 'Unlock Drawings' : 'Lock Drawings',
+              active: _drawingsLocked,
+              onTap: () => setState(() => _drawingsLocked = !_drawingsLocked),
+            ),
+            toolBtn(
+              icon: _drawingsHidden ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+              tip: _drawingsHidden ? 'Show Drawings' : 'Hide Drawings',
+              active: _drawingsHidden,
+              onTap: () => setState(() => _drawingsHidden = !_drawingsHidden),
+            ),
+            toolBtn(
+              icon: Icons.delete_outline_rounded,
+              tip: 'Clear All Drawings',
+              active: false,
+              onTap: () async {
+                if (_drawings.isEmpty) return;
+                final ok = await showDeleteWarningDialog(
+                  context,
+                  title: 'Clear All Drawings?',
+                  message: 'Delete all ${_drawings.length} chart drawing(s) for ${widget.symbol}?',
+                  confirmLabel: 'Clear All',
+                );
+                if (!ok || !mounted) return;
+                setState(() => _drawings.clear());
+                _saveDrawings();
+              },
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -2009,144 +2992,136 @@ class _StockChartScreenState extends ConsumerState<StockChartScreen> {
         ? _quickSymbolsCrypto
         : (_activeExchange == 'US' ? _quickSymbolsUs : _quickSymbolsIndia);
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF060B14),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0F172A),
-        foregroundColor: Colors.white,
-        title: GestureDetector(
-          onTap: _openMarketPickerSheet,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+    final marketStrip = Container(
+      color: const Color(0xFFF8FAFC),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      child: Row(
+        children: [
+          GestureDetector(
+            onTap: _openMarketPickerSheet,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
                     '$clean Pro Chart',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.white),
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)),
                   ),
-                  const SizedBox(width: 4),
-                  const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: Color(0xFF14B8A6)),
+                  if (ltp > 0) ...[
+                    const SizedBox(width: 5),
+                    Text(
+                      '$priceLabel (${isUp ? '+' : ''}${changePct.toStringAsFixed(1)}%)',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                        color: isUp ? const Color(0xFF089981) : const Color(0xFFF23645),
+                      ),
+                    ),
+                  ],
+                  const Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: Color(0xFF64748B)),
                 ],
               ),
-              if (ltp > 0)
-                Text(
-                  '$priceLabel (${isUp ? '+' : ''}${changePct.toStringAsFixed(2)}%) • $_activeExchange',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.bold,
-                    color: isUp ? const Color(0xFF26A69A) : const Color(0xFFEF5350),
-                  ),
-                ),
-            ],
+            ),
           ),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.search_rounded, color: Colors.white),
-            tooltip: 'Switch Stock / Crypto / US Stock',
-            onPressed: _openMarketPickerSheet,
-          ),
-          IconButton(
-            icon: const Icon(Icons.add_alert_outlined, color: Color(0xFF14B8A6)),
-            tooltip: 'Set Alert for $clean',
-            onPressed: () => showCreateTechnicalAlertSheet(
-              context,
-              ref,
-              initialSymbol: clean,
-              initialExchange: _activeExchange,
+          const SizedBox(width: 6),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final market in const [
+                    (ex: 'NSE', defSym: 'RELIANCE', label: 'India'),
+                    (ex: 'CRYPTO', defSym: 'BTCUSDT', label: 'Crypto'),
+                    (ex: 'US', defSym: 'AAPL', label: 'US Stocks'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 5),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(7),
+                        onTap: () {
+                          if (_activeExchange == market.ex || (market.ex == 'NSE' && _activeExchange == 'BSE')) return;
+                          _selectSymbol(market.defSym, market.ex);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: (_activeExchange == market.ex || (market.ex == 'NSE' && _activeExchange == 'BSE'))
+                                ? const Color(0xFF089981)
+                                : Colors.white,
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(
+                              color: (_activeExchange == market.ex || (market.ex == 'NSE' && _activeExchange == 'BSE'))
+                                  ? const Color(0xFF089981)
+                                  : const Color(0xFFE2E8F0),
+                            ),
+                          ),
+                          child: Text(
+                            market.label,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.bold,
+                              color: (_activeExchange == market.ex || (market.ex == 'NSE' && _activeExchange == 'BSE'))
+                                  ? Colors.white
+                                  : const Color(0xFF334155),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  for (final item in quickList)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 5),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(7),
+                        onTap: () => _selectSymbol(item.sym, item.ex),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: clean == item.sym ? const Color(0xFFEFF6FF) : Colors.white,
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(
+                              color: clean == item.sym ? const Color(0xFF2962FF) : const Color(0xFFE2E8F0),
+                            ),
+                          ),
+                          child: Text(
+                            item.sym,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.bold,
+                              color: clean == item.sym ? const Color(0xFF2962FF) : const Color(0xFF475569),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(10),
-        children: [
-          // Market Switcher + Quick Tickers Bar (India, Crypto 24x7, US Stocks)
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final market in const [
-                  (ex: 'NSE', defSym: 'RELIANCE', label: 'India'),
-                  (ex: 'CRYPTO', defSym: 'BTCUSDT', label: 'Crypto'),
-                  (ex: 'US', defSym: 'AAPL', label: 'US Stocks'),
-                ])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 5),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () {
-                        if (_activeExchange == market.ex || (market.ex == 'NSE' && _activeExchange == 'BSE')) return;
-                        _selectSymbol(market.defSym, market.ex);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: (_activeExchange == market.ex || (market.ex == 'NSE' && _activeExchange == 'BSE'))
-                              ? const Color(0xFF0D9488)
-                              : const Color(0xFF1E293B),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: (_activeExchange == market.ex || (market.ex == 'NSE' && _activeExchange == 'BSE'))
-                                ? const Color(0xFF14B8A6)
-                                : const Color(0xFF334155),
-                          ),
-                        ),
-                        child: Text(
-                          market.label,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: (_activeExchange == market.ex || (market.ex == 'NSE' && _activeExchange == 'BSE'))
-                                ? Colors.white
-                                : const Color(0xFFCBD5E1),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                Container(width: 1, height: 18, color: const Color(0xFF334155), margin: const EdgeInsets.symmetric(horizontal: 4)),
-                for (final item in quickList)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 5),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(7),
-                      onTap: () => _selectSymbol(item.sym, item.ex),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: clean == item.sym ? const Color(0xFF312E81) : const Color(0xFF0F172A),
-                          borderRadius: BorderRadius.circular(7),
-                          border: Border.all(
-                            color: clean == item.sym ? const Color(0xFF6366F1) : const Color(0xFF1E293B),
-                          ),
-                        ),
-                        child: Text(
-                          item.sym,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: clean == item.sym ? const Color(0xFFA5B4FC) : const Color(0xFF94A3B8),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          StockChartCard(
-            key: ValueKey('${_activeExchange}_$clean'),
-            symbol: _activeSymbol,
-            exchange: _activeExchange,
-            initialTimeframe: widget.initialTimeframe,
-            avgBuyPrice: clean == widget.symbol.trim().toUpperCase() ? widget.avgBuyPrice : null,
-            isFullScreen: true,
-          ),
-        ],
+    );
+
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: SafeArea(
+        child: StockChartCard(
+          key: ValueKey('${_activeExchange}_$clean'),
+          symbol: _activeSymbol,
+          exchange: _activeExchange,
+          initialTimeframe: widget.initialTimeframe,
+          avgBuyPrice: clean == widget.symbol.trim().toUpperCase() ? widget.avgBuyPrice : null,
+          isFullScreen: true,
+          onOpenMarketPicker: _openMarketPickerSheet,
+          onOpenChain: _openMarketPickerSheet,
+          topHeaderStrip: marketStrip,
+        ),
       ),
     );
   }
