@@ -8,6 +8,7 @@ import '../models/holding_summary.dart';
 import '../models/quote.dart';
 import '../providers/portfolio_providers.dart';
 import '../widgets/privacy_text.dart';
+import '../widgets/shares_qty_badge.dart';
 import '../widgets/stock_holding_card.dart';
 import '../widgets/stock_logo_avatar.dart';
 import 'accounts_screen.dart';
@@ -72,9 +73,20 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          Text(
-                            '${h.symbol} • ${h.totalQty} Shares @ ${formatInr(h.avgPrice)}',
-                            style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                          const SizedBox(height: 2),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  '${h.symbol} • ${formatInr(h.avgPrice)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              SharesQtyBadge(qty: h.totalQty, compact: true),
+                            ],
                           ),
                         ],
                       ),
@@ -89,19 +101,19 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                 const Divider(height: 1, color: Color(0xFFF1F5F9)),
                 const SizedBox(height: 6),
 
-                // Option 1: Edit Price & Stock Quantity
+                // Option 1: Edit Stock Position
                 ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   leading: Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0D9488).withOpacity(0.12),
+                      color: const Color(0xFF0D9488).withValues(alpha: 0.12),
                       shape: BoxShape.circle,
                     ),
                     child: const Icon(Icons.edit_note_rounded, color: Color(0xFF0D9488), size: 22),
                   ),
                   title: const Text(
-                    'Edit Position (Price & Shares)',
+                    'Edit Stock Position',
                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
                   ),
                   subtitle: const Text(

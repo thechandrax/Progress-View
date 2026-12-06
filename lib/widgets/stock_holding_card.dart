@@ -4,7 +4,9 @@ import '../data/price_service.dart';
 import '../models/holding_summary.dart';
 import '../models/quote.dart';
 import '../screens/stock_detail_screen.dart';
+import 'marquee_text.dart';
 import 'privacy_text.dart';
+import 'shares_qty_badge.dart';
 import 'stock_logo_avatar.dart';
 
 class StockHoldingCard extends StatelessWidget {
@@ -77,32 +79,30 @@ class StockHoldingCard extends StatelessWidget {
                       size: 38,
                     ),
                     const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            displayName,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13.5,
-                              color: Color(0xFF0F172A),
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              MarqueeText(
+                                text: displayName,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13.5,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                holding.symbol,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            holding.symbol,
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                              color: Color(0xFF64748B),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                        ),
                     const SizedBox(width: 8),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
@@ -178,13 +178,19 @@ class StockHoldingCard extends StatelessWidget {
                               ),
                             ],
                           ),
-                          Text(
-                            '${holding.totalQty} Total Shares',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF64748B),
-                            ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text(
+                                'Total ',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                              SharesQtyBadge(qty: holding.totalQty, compact: true),
+                            ],
                           ),
                         ],
                       ),
@@ -243,42 +249,49 @@ class StockHoldingCard extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            displayName,
+                          MarqueeText(
+                            text: displayName,
                             style: const TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 13.5,
                               color: Color(0xFF0F172A),
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
                           const SizedBox(height: 2),
                           Row(
                             children: [
-                              Text(
-                                holding.symbol,
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w500,
-                                  color: Color(0xFF64748B),
+                              Flexible(
+                                child: Text(
+                                  holding.symbol,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: Color(0xFF64748B),
+                                  ),
                                 ),
                               ),
                               if (holding.accountName != null && holding.accountName!.isNotEmpty) ...[
                                 const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF0D9488).withOpacity(0.12),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: const Color(0xFF0D9488).withOpacity(0.25), width: 0.8),
-                                  ),
-                                  child: Text(
-                                    holding.accountName!,
-                                    style: const TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.bold,
-                                      color: Color(0xFF0D9488),
+                                Flexible(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: const Color(0xFF0D9488).withValues(alpha: 0.25),
+                                        width: 0.8,
+                                      ),
+                                    ),
+                                    child: MarqueeText(
+                                      text: holding.accountName!,
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: Color(0xFF0D9488),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -288,7 +301,7 @@ class StockHoldingCard extends StatelessWidget {
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFFF59E0B).withOpacity(0.18),
+                                    color: const Color(0xFFF59E0B).withValues(alpha: 0.18),
                                     borderRadius: BorderRadius.circular(4),
                                   ),
                                   child: Text(
@@ -307,12 +320,15 @@ class StockHoldingCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      '${isPositive ? '+' : ''}${formatInr(pnl)} (${isPositive ? '+' : ''}${pnlPct.toStringAsFixed(2)}%)',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 13.5,
-                        color: isPositive ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                    Flexible(
+                      flex: 0,
+                      child: Text(
+                        '${isPositive ? '+' : ''}${formatInr(pnl)} (${isPositive ? '+' : ''}${pnlPct.toStringAsFixed(2)}%)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                          color: isPositive ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                        ),
                       ),
                     ),
                   ],
@@ -374,29 +390,7 @@ class StockHoldingCard extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF0D9488).withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(5),
-                            border: Border.all(color: const Color(0xFF0D9488).withOpacity(0.3), width: 0.8),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.layers_outlined, size: 11.5, color: Color(0xFF0D9488)),
-                              const SizedBox(width: 3),
-                              Text(
-                                '${holding.totalQty} Shares',
-                                style: const TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF0D9488),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                        SharesQtyBadge(qty: holding.totalQty, compact: true),
                       ],
                     ),
                     Row(
@@ -441,32 +435,39 @@ class StockHoldingCard extends StatelessWidget {
     final isPos = allocPnl >= 0;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2.5),
+      padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          // Elegant account name badge
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            decoration: BoxDecoration(
-              color: const Color(0xFF0D9488).withOpacity(0.12),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: const Color(0xFF0D9488).withOpacity(0.25), width: 0.8),
-            ),
-            child: Text(
-              alloc.accountName,
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF0D9488),
+          // Column 1: Fixed-slot Account Name pill with slow horizontal scroll for long names (never collides)
+          SizedBox(
+            width: 68,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: const Color(0xFF0D9488).withValues(alpha: 0.25), width: 0.8),
+                ),
+                child: MarqueeText(
+                  text: alloc.accountName,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0D9488),
+                  ),
+                ),
               ),
             ),
           ),
           if (alloc.isMtf) ...[
-            const SizedBox(width: 4),
+            const SizedBox(width: 3),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1.5),
               decoration: BoxDecoration(
-                color: const Color(0xFFF59E0B).withOpacity(0.18),
+                color: const Color(0xFFF59E0B).withValues(alpha: 0.18),
                 borderRadius: BorderRadius.circular(4),
               ),
               child: Text(
@@ -475,19 +476,34 @@ class StockHoldingCard extends StatelessWidget {
               ),
             ),
           ],
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
+          // Column 2: Price + Icon-only Shares Qty pill
           Expanded(
-            child: Text(
-              '${alloc.qty} sh @ ${formatInr(alloc.avgPrice)}',
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF334155),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      formatInr(alloc.avgPrice),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF334155),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    SharesQtyBadge(qty: alloc.qty, compact: true),
+                  ],
+                ),
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
             ),
           ),
+          const SizedBox(width: 6),
+          // Column 3: Right-aligned P&L
           Text(
             '${isPos ? '+' : ''}${formatInr(allocPnl)} (${isPos ? '+' : ''}${allocPnlPct.toStringAsFixed(1)}%)',
             style: TextStyle(

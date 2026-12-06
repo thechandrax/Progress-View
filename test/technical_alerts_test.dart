@@ -9,6 +9,7 @@ import 'package:stock_tracker/core/journal/trade_journal_service.dart';
 import 'package:stock_tracker/core/notifications/technical_alert_service.dart';
 import 'package:stock_tracker/core/sync/central_server_client.dart';
 import 'package:stock_tracker/models/candle.dart';
+import 'package:stock_tracker/models/holding_summary.dart';
 import 'package:stock_tracker/models/quote.dart';
 import 'package:stock_tracker/models/technical_alert.dart';
 import 'package:stock_tracker/screens/alerts_screen.dart';
@@ -16,6 +17,9 @@ import 'package:stock_tracker/screens/screener_screen.dart';
 import 'package:stock_tracker/screens/stock_chart_screen.dart';
 import 'package:stock_tracker/screens/trade_journal_screen.dart';
 import 'package:stock_tracker/widgets/interactive_candle_chart.dart';
+import 'package:stock_tracker/widgets/marquee_text.dart';
+import 'package:stock_tracker/widgets/shares_qty_badge.dart';
+import 'package:stock_tracker/widgets/stock_holding_card.dart';
 
 List<Candle> _candlesFromCloses(List<double> closes) {
   final start = DateTime(2026, 12, 4, 9, 15);
@@ -1313,5 +1317,74 @@ void main() {
 
     // Restore default
     await TechnicalAlertService.instance.saveDisplayConfig(defCfg, syncRemote: false);
+  });
+
+  testWidgets('StockHoldingCard renders icon-only SharesQtyBadge and non-overlapping columns with MarqueeText', (WidgetTester tester) async {
+    const multiHolding = HoldingSummary(
+      symbol: 'NAM-INDIA',
+      yahooSymbol: 'NAM-INDIA.NS',
+      companyName: 'NAM-INDIA',
+      totalQty: 250,
+      avgPrice: 1037.55,
+      totalInvested: 259387.5,
+      accountAllocations: [
+        AccountHoldingAllocation(
+          accountId: 1,
+          accountName: 'NKM',
+          qty: 150,
+          avgPrice: 1055.17,
+          invested: 158275.5,
+        ),
+        AccountHoldingAllocation(
+          accountId: 2,
+          accountName: 'SULATA EXTENDED PORTFOLIO ACCOUNT',
+          qty: 100,
+          avgPrice: 1020.00,
+          invested: 102000.0,
+        ),
+      ],
+    );
+
+    const singleHolding = HoldingSummary(
+      symbol: 'ADANIGREEN',
+      yahooSymbol: 'ADANIGREEN.NS',
+      companyName: 'ADANIGREEN',
+      totalQty: 50,
+      avgPrice: 1335.0,
+      totalInvested: 66750.0,
+      accountId: 3,
+      accountName: 'SANA',
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: ListView(
+              children: [
+                StockHoldingCard(
+                  holding: multiHolding,
+                  quote: Quote(symbol: 'NAM-INDIA.NS', ltp: 972.80, prevClose: 970.0, fetchedAt: DateTime.now()),
+                ),
+                StockHoldingCard(
+                  holding: singleHolding,
+                  quote: Quote(symbol: 'ADANIGREEN.NS', ltp: 1200.0, prevClose: 1210.0, fetchedAt: DateTime.now()),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(SharesQtyBadge), findsNWidgets(4));
+    expect(find.byType(MarqueeText), findsWidgets);
+    expect(find.textContaining('sh @'), findsNothing);
+    expect(find.textContaining('Shares'), findsNothing);
+    expect(find.text('150'), findsOneWidget);
+    expect(find.text('100'), findsOneWidget);
+    expect(find.text('50'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
