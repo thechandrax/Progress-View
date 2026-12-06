@@ -166,28 +166,28 @@ class _ManageStockGroupScreenState extends ConsumerState<ManageStockGroupScreen>
   }
 
   String _searchHint() {
-    if (_groupExchange == 'CRYPTO') return 'Search crypto pair';
-    if (_groupExchange == 'US') return 'Search US stock';
-    return 'Search NSE stock';
+    if (_groupExchange == 'CRYPTO') return 'Search Cryptocurrency';
+    if (_groupExchange == 'US') return 'Search US Stock';
+    return 'Search NSE Stock';
   }
 
   String _emptyGroupMessage() {
     if (_groupExchange == 'CRYPTO') {
-      return 'No Crypto pairs added yet. Search crypto pair or quick-add above.';
+      return 'No Cryptocurrency Added Yet. Search Cryptocurrency or Quick-Add Above.';
     }
     if (_groupExchange == 'US') {
-      return 'No US stocks added yet. Search US stock or quick-add above.';
+      return 'No US Stocks Added Yet. Search US Stock or Quick-Add Above.';
     }
-    return 'No NSE stocks added yet. Search NSE stock or quick-add above.';
+    return 'No NSE Stocks Added Yet. Search NSE Stock or Quick-Add Above.';
   }
 
   Future<void> _saveGroup() async {
     final properName = toProperCaseGroupName(_nameCtrl.text);
     if (properName.isEmpty) {
-      setState(() => _nameError = 'Group Name is required');
+      setState(() => _nameError = 'Group Name is Required');
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Group Name is required.'),
+          content: Text('Group Name is Required.'),
           backgroundColor: Color(0xFFDC2626),
           behavior: SnackBarBehavior.floating,
         ),
@@ -197,7 +197,7 @@ class _ManageStockGroupScreenState extends ConsumerState<ManageStockGroupScreen>
     if (_selectedSymbols.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Add at least 1 stock to the group.'),
+          content: Text('Add at Least 1 Symbol to the Group.'),
           backgroundColor: Color(0xFFDC2626),
           behavior: SnackBarBehavior.floating,
         ),
@@ -362,8 +362,8 @@ class _ManageStockGroupScreenState extends ConsumerState<ManageStockGroupScreen>
               if (_nameError != null) setState(() => _nameError = null);
             },
             decoration: InputDecoration(
-              labelText: 'Group Name *',
-              hintText: 'Enter group name',
+              labelText: 'Group Name',
+              hintText: 'Enter Group Name',
               errorText: _nameError,
               filled: true,
               fillColor: Colors.white,
@@ -438,8 +438,8 @@ class _ManageStockGroupScreenState extends ConsumerState<ManageStockGroupScreen>
               maxLines: 3,
               textCapitalization: TextCapitalization.characters,
               decoration: InputDecoration(
-                labelText: 'Paste Symbols (comma / space / new line)',
-                hintText: 'Enter symbols separated by comma or space',
+                labelText: 'Paste Symbols (Comma / Space / New Line)',
+                hintText: 'Enter Symbols Separated by Comma or Space',
                 filled: true,
                 fillColor: Colors.white,
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -536,7 +536,9 @@ class _ManageStockGroupScreenState extends ConsumerState<ManageStockGroupScreen>
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Stocks in Group (${_selectedSymbols.length})',
+                _groupExchange == 'CRYPTO'
+                    ? 'Cryptocurrency in Group (${_selectedSymbols.length})'
+                    : 'Stocks in Group (${_selectedSymbols.length})',
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
               ),
               if (_selectedSymbols.isNotEmpty)
@@ -1113,10 +1115,10 @@ Future<void> showCreateTechnicalAlertSheet(
                             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                             decoration: InputDecoration(
                               hintText: selectedMarket == 'CRYPTO'
-                                  ? 'Search BTC / crypto pair'
+                                  ? 'Search Cryptocurrency'
                                   : (selectedMarket == 'US'
-                                      ? 'Search US stock'
-                                      : 'Search NSE stock'),
+                                      ? 'Search US Stock'
+                                      : 'Search NSE Stock'),
                               hintStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.normal),
                               prefixIcon: const Icon(Icons.search, size: 19, color: Color(0xFF0D9488)),
                               suffixIcon: symbolCtrl.text.trim().isNotEmpty
@@ -2454,6 +2456,160 @@ Future<void> showCustomizeAlertFormatSheet(BuildContext context, WidgetRef ref) 
   slowCtrl.dispose();
 }
 
+String _resolveMarketSymbolSubtitle(String symbol, String exchange) {
+  final clean = symbol.trim().toUpperCase();
+  if (exchange == 'CRYPTO') {
+    for (final item in HybridIndianPriceService.popularCryptoList) {
+      if (item['symbol'] == clean) return item['name'] ?? clean;
+    }
+    return '$clean • Cryptocurrency (24×7)';
+  }
+  if (exchange == 'US') {
+    for (final item in HybridIndianPriceService.popularUsStocksList) {
+      if (item['symbol'] == clean) return item['name'] ?? clean;
+    }
+    return '$clean • US Market';
+  }
+  for (final s in _quickIndexOptions) {
+    if (s.symbol == clean) return s.name;
+  }
+  for (final s in kAllNseStocks) {
+    if (s.symbol == clean) return s.name;
+  }
+  return '$clean • NSE Equity';
+}
+
+Widget _buildMarketSymbolRowCard({
+  required BuildContext context,
+  required WidgetRef ref,
+  required String symbol,
+  required String exchange,
+  String? subtitle,
+  Quote? quote,
+  bool showAlertButton = true,
+  EdgeInsetsGeometry margin = const EdgeInsets.only(bottom: 7),
+  Color? backgroundColor,
+  bool showBorder = false,
+}) {
+  final ltp = quote?.ltp ?? 0.0;
+  final pct = quote?.changePct ?? 0.0;
+  final isUp = pct >= 0;
+  final isGlobal = exchange == 'CRYPTO' || exchange == 'US';
+  final curr = isGlobal ? '\$' : '₹';
+  final sub = (subtitle != null && subtitle.isNotEmpty)
+      ? subtitle
+      : _resolveMarketSymbolSubtitle(symbol, exchange);
+
+  final Color avatarBg = exchange == 'CRYPTO'
+      ? const Color(0xFFFEF3C7)
+      : (exchange == 'US' ? const Color(0xFFDBEAFE) : const Color(0xFFEEF2FF));
+  final Color avatarFg = exchange == 'CRYPTO'
+      ? const Color(0xFFB45309)
+      : (exchange == 'US' ? const Color(0xFF1D4ED8) : const Color(0xFF4338CA));
+
+  void openChart() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StockChartScreen(
+          symbol: symbol,
+          exchange: exchange,
+          fallbackLtp: ltp > 0 ? ltp : null,
+        ),
+      ),
+    );
+  }
+
+  return Card(
+    margin: margin,
+    elevation: showBorder ? 0 : null,
+    color: backgroundColor,
+    shape: showBorder
+        ? RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: const BorderSide(color: Color(0xFFE2E8F0)),
+          )
+        : null,
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: openChart,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 18,
+              backgroundColor: avatarBg,
+              child: Text(
+                symbol.length > 3 ? symbol.substring(0, 3) : symbol,
+                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: avatarFg),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    symbol,
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                  ),
+                  Text(
+                    sub,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                  ),
+                ],
+              ),
+            ),
+            if (ltp > 0) ...[
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    '$curr${ltp.toStringAsFixed(ltp < 1 ? 4 : 2)}',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
+                  ),
+                  Text(
+                    '${isUp ? '+' : ''}${pct.toStringAsFixed(2)}%',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: isUp ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(width: 6),
+            ],
+            IconButton(
+              icon: const Icon(Icons.candlestick_chart_rounded, size: 19, color: Color(0xFF4F46E5)),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+              tooltip: 'Chart $symbol',
+              onPressed: openChart,
+            ),
+            if (showAlertButton)
+              IconButton(
+                icon: const Icon(Icons.add_alert_outlined, size: 19, color: Color(0xFF0D9488)),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                tooltip: 'Set Alert on $symbol',
+                onPressed: () => showCreateTechnicalAlertSheet(
+                  context,
+                  ref,
+                  initialSymbol: symbol,
+                  initialExchange: exchange,
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 class AlertsScreen extends ConsumerStatefulWidget {
   const AlertsScreen({super.key});
 
@@ -2466,6 +2622,9 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
   late TabController _tabController;
   bool _isCheckingNow = false;
   String _groupMarketFilter = 'ALL';
+  final Set<String> _expandedGroupIds = {};
+  Map<String, Quote> _groupQuotes = {};
+  String _groupQuotesSig = '';
 
   @override
   void initState() {
@@ -2477,6 +2636,51 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
   void dispose() {
     _tabController.dispose();
     super.dispose();
+  }
+
+  void _ensureGroupQuotes(List<StockGroup> groups) {
+    if (Platform.environment.containsKey('FLUTTER_TEST') || groups.isEmpty) return;
+    final sig = groups.map((g) => '${g.id}:${g.symbols.length}').join('|');
+    if (sig == _groupQuotesSig) return;
+    _groupQuotesSig = sig;
+    Future.microtask(() => _fetchGroupQuotes(groups));
+  }
+
+  Future<void> _fetchGroupQuotes(List<StockGroup> groups) async {
+    try {
+      final symbols = <String>[];
+      final exchMap = <String, String>{};
+      final tokMap = <String, String>{};
+      for (final g in groups) {
+        final isGlobal = g.exchange == 'CRYPTO' || g.exchange == 'US';
+        for (final rawSym in g.symbols) {
+          final clean = rawSym.trim().toUpperCase();
+          if (clean.isEmpty) continue;
+          final qKey = (isGlobal || clean.startsWith('^'))
+              ? clean
+              : (g.exchange == 'BSE' ? '$clean.BO' : '$clean.NS');
+          if (!exchMap.containsKey(qKey)) {
+            symbols.add(qKey);
+            exchMap[qKey] = g.exchange;
+            exchMap[clean] = g.exchange;
+          }
+          final tok = g.tokens[clean];
+          if (!isGlobal && tok != null && tok.isNotEmpty) {
+            tokMap[clean] = tok;
+            tokMap[qKey] = tok;
+          }
+        }
+      }
+      if (symbols.isEmpty) return;
+      final fetched = await ref.read(priceServiceProvider).fetchQuotes(
+            symbols,
+            symbolTokens: tokMap,
+            symbolExchanges: exchMap,
+          );
+      if (mounted && fetched.isNotEmpty) {
+        setState(() => _groupQuotes = fetched);
+      }
+    } catch (_) {}
   }
 
   Future<void> _runManualCheck() async {
@@ -2593,6 +2797,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
 
   Widget _buildGroupCard(StockGroup grp, List<TechnicalAlertRule> alerts) {
     final linkedAlertsCount = alerts.where((a) => a.groupId == grp.id).length;
+    final isExpanded = _expandedGroupIds.contains(grp.id);
     final badgeLabel = grp.exchange == 'CRYPTO'
         ? 'Crypto'
         : (grp.exchange == 'US' ? 'US' : 'NSE');
@@ -2653,34 +2858,56 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 5,
-                runSpacing: 5,
-                children: [
-                  ...grp.symbols.take(12).map((s) => Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF1F5F9),
-                          borderRadius: BorderRadius.circular(5),
-                        ),
-                        child: Text(s, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF334155))),
-                      )),
-                  if (grp.symbols.length > 12)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE0E7FF),
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                      child: Text(
-                        '+${grp.symbols.length - 12} more',
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF4338CA)),
-                      ),
-                    ),
-                ],
-              ),
               const SizedBox(height: 10),
+              if (grp.symbols.isNotEmpty) ...[
+                for (final s in (isExpanded ? grp.symbols : grp.symbols.take(10)))
+                  _buildMarketSymbolRowCard(
+                    context: context,
+                    ref: ref,
+                    symbol: s,
+                    exchange: grp.exchange,
+                    quote: _groupQuotes[s] ??
+                        _groupQuotes['$s.NS'] ??
+                        _groupQuotes['$s.BO'],
+                    showAlertButton: false,
+                    margin: const EdgeInsets.only(bottom: 6),
+                    backgroundColor: const Color(0xFFF8FAFC),
+                    showBorder: true,
+                  ),
+                if (grp.symbols.length > 10)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      icon: Icon(
+                        isExpanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                        size: 18,
+                        color: const Color(0xFF4338CA),
+                      ),
+                      label: Text(
+                        isExpanded ? 'Show Less' : 'Show All (${grp.symbols.length})',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF4338CA),
+                        ),
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          if (isExpanded) {
+                            _expandedGroupIds.remove(grp.id);
+                          } else {
+                            _expandedGroupIds.add(grp.id);
+                          }
+                        });
+                      },
+                    ),
+                  ),
+              ],
+              const SizedBox(height: 8),
               Row(
                 children: [
                   Expanded(
@@ -2744,6 +2971,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     final groups = ref.watch(stockGroupsProvider).valueOrNull ?? [];
     final history = ref.watch(technicalAlertHistoryProvider).valueOrNull ?? [];
     final displayCfg = ref.watch(alertDisplayConfigProvider).valueOrNull ?? const AlertDisplayConfig();
+    _ensureGroupQuotes(groups);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -3657,119 +3885,14 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
               final sym = item['symbol'].toString();
               final name = (item['shortname'] ?? item['name'] ?? sym).toString();
               final ex = item['exchange']?.toString() ?? activeExch;
-              final q = _quotes[sym];
-              final ltp = q?.ltp ?? 0.0;
-              final pct = q?.changePct ?? 0.0;
-              final isUp = pct >= 0;
-
-              return Card(
-                margin: const EdgeInsets.only(bottom: 7),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => StockChartScreen(
-                          symbol: sym,
-                          exchange: ex,
-                          fallbackLtp: ltp > 0 ? ltp : null,
-                        ),
-                      ),
-                    );
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  child: Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 18,
-                        backgroundColor: ex == 'CRYPTO'
-                            ? const Color(0xFFFEF3C7)
-                            : const Color(0xFFDBEAFE),
-                        child: Text(
-                          sym.length > 3 ? sym.substring(0, 3) : sym,
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.bold,
-                            color: ex == 'CRYPTO'
-                                ? const Color(0xFFB45309)
-                                : const Color(0xFF1D4ED8),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              sym,
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
-                            ),
-                            Text(
-                              name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (ltp > 0) ...[
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              '\$${ltp.toStringAsFixed(ltp < 1 ? 4 : 2)}',
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
-                            ),
-                            Text(
-                              '${isUp ? '+' : ''}${pct.toStringAsFixed(2)}%',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: isUp ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      IconButton(
-                        icon: const Icon(Icons.candlestick_chart_rounded, size: 19, color: Color(0xFF4F46E5)),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                        tooltip: 'Chart $sym',
-                        onPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => StockChartScreen(
-                                symbol: sym,
-                                exchange: ex,
-                                fallbackLtp: ltp > 0 ? ltp : null,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.add_alert_outlined, size: 19, color: Color(0xFF0D9488)),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                        tooltip: 'Set Alert on $sym',
-                        onPressed: () => showCreateTechnicalAlertSheet(
-                          context,
-                          ref,
-                          initialSymbol: sym,
-                          initialExchange: ex,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                ),
+              return _buildMarketSymbolRowCard(
+                context: context,
+                ref: ref,
+                symbol: sym,
+                subtitle: name,
+                exchange: ex,
+                quote: _quotes[sym],
+                showAlertButton: true,
               );
             },
           ),

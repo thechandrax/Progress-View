@@ -980,7 +980,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pump(const Duration(milliseconds: 250));
-    await tester.tap(find.byTooltip('Delete Group').first);
+    final delGrpBtn = find.byTooltip('Delete Group').first;
+    await tester.ensureVisible(delGrpBtn);
+    await tester.pump();
+    await tester.tap(delGrpBtn);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Delete Stock Group?'), findsOneWidget);
@@ -1046,6 +1049,9 @@ void main() {
     expect(find.text('Crypto (1)'), findsOneWidget);
     expect(find.text('US Stocks (1)'), findsOneWidget);
     expect(find.text('Indian Stocks (NSE)'), findsOneWidget);
+    // Group rows render Image-4 style cards with chart icon and without per-stock alert icon
+    expect(find.byIcon(Icons.candlestick_chart_rounded), findsWidgets);
+    expect(find.byIcon(Icons.add_alert_outlined), findsNothing);
 
     // Open full-screen ManageStockGroupScreen via AppBar group icon
     await tester.tap(find.byIcon(Icons.workspaces_outlined));
@@ -1056,21 +1062,23 @@ void main() {
     expect(find.byType(ManageStockGroupScreen), findsOneWidget);
     expect(find.text('Create Stock Group'), findsOneWidget);
     expect(find.text('Create Stock Group (20–50+)'), findsNothing);
-    expect(find.text('Group Name *'), findsOneWidget);
-    expect(find.text('Search NSE stock'), findsOneWidget);
-    expect(find.text('No NSE stocks added yet. Search NSE stock or quick-add above.'), findsOneWidget);
+    expect(find.text('Group Name'), findsOneWidget);
+    expect(find.text('Group Name *'), findsNothing);
+    expect(find.text('Enter Group Name'), findsOneWidget);
+    expect(find.text('Search NSE Stock'), findsOneWidget);
+    expect(find.text('No NSE Stocks Added Yet. Search NSE Stock or Quick-Add Above.'), findsOneWidget);
 
-    // Switch to Crypto -> removes 24x7 and updates empty box dynamically
+    // Switch to Crypto -> updates to Cryptocurrency & removes Pair wording
     await tester.tap(find.text('Crypto'));
     await tester.pump();
-    expect(find.text('Search crypto pair'), findsOneWidget);
-    expect(find.text('No Crypto pairs added yet. Search crypto pair or quick-add above.'), findsOneWidget);
+    expect(find.text('Search Cryptocurrency'), findsOneWidget);
+    expect(find.text('No Cryptocurrency Added Yet. Search Cryptocurrency or Quick-Add Above.'), findsOneWidget);
 
     // Switch to US Stocks
     await tester.tap(find.text('US Stocks'));
     await tester.pump();
-    expect(find.text('Search US stock'), findsOneWidget);
-    expect(find.text('No US stocks added yet. Search US stock or quick-add above.'), findsOneWidget);
+    expect(find.text('Search US Stock'), findsOneWidget);
+    expect(find.text('No US Stocks Added Yet. Search US Stock or Quick-Add Above.'), findsOneWidget);
 
     // Proper Case live formatting
     await tester.enterText(find.byType(TextField).first, 'nm test');
@@ -1195,18 +1203,18 @@ void main() {
 
     expect(find.text('Stock Group'), findsOneWidget);
     expect(find.text('Stock Group (20–30+)'), findsNothing);
-    expect(find.text('Search NSE stock'), findsOneWidget);
+    expect(find.text('Search NSE Stock'), findsOneWidget);
     expect(find.text('BTCUSDT'), findsNothing);
     expect(find.text('AAPL'), findsNothing);
     expect(find.text('Zero Fake Alert Guard (Candle Close)'), findsNothing);
 
     await tester.tap(find.text('Crypto'));
     await tester.pump();
-    expect(find.text('Search BTC / crypto pair'), findsOneWidget);
+    expect(find.text('Search Cryptocurrency'), findsOneWidget);
 
     await tester.tap(find.text('US Stocks'));
     await tester.pump();
-    expect(find.text('Search US stock'), findsOneWidget);
+    expect(find.text('Search US Stock'), findsOneWidget);
 
     // Scroll down in the Create Alert sheet to verify Cross & Reset default & no Zero Fake Guard
     final sheetScrollable = find.descendant(

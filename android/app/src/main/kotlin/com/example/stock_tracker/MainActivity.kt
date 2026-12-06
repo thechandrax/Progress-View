@@ -800,7 +800,9 @@ class MainActivity : FlutterActivity() {
         val bigTextStyle = NotificationCompat.BigTextStyle()
             .setBigContentTitle(title)
             .bigText(detailedText)
-            .setSummaryText(if (isAlertNotif) "Progress View" else (source ?: "Market News"))
+        if (!isAlertNotif && !source.isNullOrBlank()) {
+            bigTextStyle.setSummaryText(source)
+        }
 
         val notificationBuilder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(iconRes)
@@ -842,7 +844,7 @@ class MainActivity : FlutterActivity() {
                 .setColor(0xFF16A34A.toInt())
                 .setContentTitle("Progress View")
                 .setContentText(body)
-                .setStyle(NotificationCompat.InboxStyle().setSummaryText("Progress View"))
+                .setStyle(NotificationCompat.InboxStyle())
                 .setGroup(alertGroupKey)
                 .setGroupSummary(true)
                 .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
