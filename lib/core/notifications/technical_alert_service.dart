@@ -494,26 +494,43 @@ class TechnicalAlertService {
     return val.toStringAsFixed(4);
   }
 
+  static ({bool isBullish, double value})? _ema921(List<Candle> candles) {
+    if (candles.length < 26) return null;
+    final e9 = TechnicalIndicators.computeEma(candles, period: 9);
+    final e21 = TechnicalIndicators.computeEma(candles, period: 21);
+    if (e9 == null || e21 == null) return null;
+    return (isBullish: e9.current >= e21.current, value: e9.current);
+  }
+
   static String _tvContextSuffix({
-    required String symbol,
     double? latestPrice,
     double? prevDayClose,
+    ({bool isBullish, double value})? ema3m,
     double? dailyRsi,
+    ({bool isBullish, double value})? emaD1,
   }) {
-    final buf = StringBuffer(' on $symbol');
+    final buf = StringBuffer();
     if (latestPrice != null && latestPrice > 0) {
       buf.write(' at ${_tvNum(latestPrice)}');
-      if (prevDayClose != null && prevDayClose > 0) {
-        final pct = ((latestPrice - prevDayClose) / prevDayClose) * 100.0;
-        if (pct >= 0.05) {
-          buf.write(' Up: ${pct.toStringAsFixed(1)}%');
-        } else if (pct <= -0.05) {
-          buf.write(' Dn: ${pct.abs().toStringAsFixed(1)}%');
-        }
+    }
+    if (ema3m != null) {
+      final op3 = ema3m.isBullish ? '>' : '<';
+      buf.write(' EMA 3M $op3 ${_tvNum(ema3m.value)}');
+    }
+    if (latestPrice != null && latestPrice > 0 && prevDayClose != null && prevDayClose > 0) {
+      final pct = ((latestPrice - prevDayClose) / prevDayClose) * 100.0;
+      if (pct >= 0.05) {
+        buf.write(' Up: ${pct.toStringAsFixed(1)}%');
+      } else if (pct <= -0.05) {
+        buf.write(' Dn: ${pct.abs().toStringAsFixed(1)}%');
       }
     }
     if (dailyRsi != null) {
       buf.write(' & D-RSI: ${dailyRsi.toStringAsFixed(2)}');
+    }
+    if (emaD1 != null) {
+      final opd = emaD1.isBullish ? '>' : '<';
+      buf.write(' & D-EMA $opd ${_tvNum(emaD1.value)}');
     }
     return buf.toString();
   }
@@ -561,12 +578,10 @@ class TechnicalAlertService {
     String? msg;
     String? activeTfLabel = rule.timeframe.label;
 
-    final hasGroup = rule.isGroupRule && (rule.groupName ?? '').trim().isNotEmpty;
-    final alertTitle = hasGroup
-        ? 'Alert on ${rule.groupName!.trim()}'
-        : 'Alert on $symbol';
+    final alertTitle = 'Alert on $symbol';
     final currSym = rule.currencySymbol;
 
+    final m3ListAll = candlesByTf[AlertTimeframe.m3] ?? const [];
     final d1ListAll = candlesByTf[AlertTimeframe.d1] ?? const [];
     final rsiTfRaw = candlesByTf[rule.effectiveRsiTimeframe] ?? const [];
     final double? suffixLtp = latestPrice ??
@@ -589,10 +604,11 @@ class TechnicalAlertService {
         ? TechnicalIndicators.computeWilderRsi(d1ListAll, period: 14)?.current
         : null;
     final suffix = _tvContextSuffix(
-      symbol: symbol,
       latestPrice: suffixLtp,
       prevDayClose: resolvedPrevDayClose,
+      ema3m: _ema921(m3ListAll),
       dailyRsi: dailyRsiVal,
+      emaD1: _ema921(d1ListAll),
     );
 
     if (rule.type == TechnicalAlertType.price) {

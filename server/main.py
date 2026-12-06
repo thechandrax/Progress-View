@@ -281,7 +281,7 @@ def create_app(
         dev_id = str(target["device_id"])
         fcm_token = target.get("fcm_token")
         title = "Alert on BTCUSDT"
-        body = "RSI 1M > 55.0 on BTCUSDT at 45000.0 Up: 0.5%"
+        body = "RSI 1M > 57.2 at 45000.0 EMA 3M > 44920.0 Up: 0.9% & D-RSI: 54.12 & D-EMA > 44210.5"
         log_obj = {
             "id": "test_push",
             "symbol": "BTCUSDT",

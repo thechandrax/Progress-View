@@ -740,32 +740,57 @@ class TechnicalAlertMonitorService : Service() {
             }
         }
 
-        fun tvSuffix(ltp: Double?, prevClose: Double?, dRsi: Double?): String {
-            val sb = StringBuilder(" on $symbol")
+        fun ema921(bars: List<Bar>?): Pair<Boolean, Double>? {
+            if (bars == null || bars.size < 26) return null
+            val closes = bars.map { it.close }
+            val e9 = computeEma(closes, 9) ?: return null
+            val e21 = computeEma(closes, 21) ?: return null
+            return Pair(e9.first >= e21.first, e9.first)
+        }
+
+        fun tvSuffix(
+            ltp: Double?,
+            prevClose: Double?,
+            ema3m: Pair<Boolean, Double>?,
+            dRsi: Double?,
+            emaD1: Pair<Boolean, Double>?
+        ): String {
+            val sb = StringBuilder()
             if (ltp != null && ltp > 0.0) {
                 sb.append(" at ${tvNum(ltp)}")
-                if (prevClose != null && prevClose > 0.0) {
-                    val pct = ((ltp - prevClose) / prevClose) * 100.0
-                    if (pct >= 0.05) {
-                        sb.append(" Up: ${String.format(Locale.US, "%.1f", pct)}%")
-                    } else if (pct <= -0.05) {
-                        sb.append(" Dn: ${String.format(Locale.US, "%.1f", kotlin.math.abs(pct))}%")
-                    }
+            }
+            if (ema3m != null) {
+                val op3 = if (ema3m.first) ">" else "<"
+                sb.append(" EMA 3M $op3 ${tvNum(ema3m.second)}")
+            }
+            if (ltp != null && ltp > 0.0 && prevClose != null && prevClose > 0.0) {
+                val pct = ((ltp - prevClose) / prevClose) * 100.0
+                if (pct >= 0.05) {
+                    sb.append(" Up: ${String.format(Locale.US, "%.1f", pct)}%")
+                } else if (pct <= -0.05) {
+                    sb.append(" Dn: ${String.format(Locale.US, "%.1f", kotlin.math.abs(pct))}%")
                 }
             }
             if (dRsi != null) {
                 sb.append(" & D-RSI: ${String.format(Locale.US, "%.2f", dRsi)}")
             }
+            if (emaD1 != null) {
+                val opd = if (emaD1.first) ">" else "<"
+                sb.append(" & D-EMA $opd ${tvNum(emaD1.second)}")
+            }
             return sb.toString()
         }
 
-        val alertTitle = if (isGroup && groupName.isNotBlank()) "Alert on ${groupName.trim()}" else "Alert on $symbol"
+        val alertTitle = "Alert on $symbol"
         val primaryBars = barsByTf[baseTf]
+        val m3BarsAll = barsByTf["m3"]
         val d1BarsAll = barsByTf["d1"]
         val resolvedLtp = primaryBars?.lastOrNull()?.close
         val resolvedPrevClose = if (d1BarsAll != null && d1BarsAll.size >= 2) d1BarsAll[d1BarsAll.size - 2].close else null
         val dailyRsiVal = if (d1BarsAll != null && d1BarsAll.size >= 22) computeWilderRsi(d1BarsAll.map { it.close }, 14)?.first else null
-        val suffix = tvSuffix(resolvedLtp, resolvedPrevClose, dailyRsiVal)
+        val ema3mVal = ema921(m3BarsAll)
+        val emaD1Val = ema921(d1BarsAll)
+        val suffix = tvSuffix(resolvedLtp, resolvedPrevClose, ema3mVal, dailyRsiVal, emaD1Val)
 
         fun stillOnTriggeredSide(
             cond: String,
@@ -1003,7 +1028,9 @@ class TechnicalAlertMonitorService : Service() {
                 val comboSuffix = tvSuffix(
                     if (latestPrice > 0.0) latestPrice else resolvedLtp,
                     resolvedPrevClose,
-                    dailyRsiVal
+                    ema3mVal,
+                    dailyRsiVal,
+                    emaD1Val
                 )
                 msg = "$comboLead$comboSuffix"
             }

@@ -413,7 +413,7 @@ void main() {
       );
       expect(outcome.triggerLog, isNotNull);
       expect(outcome.triggerLog!.title, 'Alert on BTCUSDT');
-      expect(outcome.triggerLog!.message, contains('on BTCUSDT at 50800.0'));
+      expect(outcome.triggerLog!.message, contains('at 50800.0 Up: 1.6%'));
 
       final usRule = TechnicalAlertRule(
         id: 'us_1',

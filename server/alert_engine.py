@@ -101,34 +101,81 @@ def _tv_num(val: float) -> str:
     return f"{val:.4f}"
 
 
+def _ema9_21(bars: list[Bar]) -> Optional[tuple[bool, float]]:
+    if len(bars) < 26:
+        return None
+    closes = [b.close for b in bars]
+    e9 = compute_ema(closes, 9)
+    e21 = compute_ema(closes, 21)
+    if not e9 or not e21:
+        return None
+    return (e9[0] >= e21[0], e9[0])
+
+
 def _tv_context_suffix(
     *,
-    symbol: str,
     latest_price: Optional[float],
     prev_day_close: Optional[float],
+    ema_3m: Optional[tuple[bool, float]],
     daily_rsi: Optional[float],
+    ema_d1: Optional[tuple[bool, float]],
 ) -> str:
-    out = f" on {symbol}"
+    out = ""
     if latest_price is not None and latest_price > 0:
         out += f" at {_tv_num(latest_price)}"
-        if prev_day_close is not None and prev_day_close > 0:
-            pct = ((latest_price - prev_day_close) / prev_day_close) * 100.0
-            if pct >= 0.05:
-                out += f" Up: {pct:.1f}%"
-            elif pct <= -0.05:
-                out += f" Dn: {abs(pct):.1f}%"
+    if ema_3m is not None:
+        op3 = ">" if ema_3m[0] else "<"
+        out += f" EMA 3M {op3} {_tv_num(ema_3m[1])}"
+    if latest_price is not None and latest_price > 0 and prev_day_close is not None and prev_day_close > 0:
+        pct = ((latest_price - prev_day_close) / prev_day_close) * 100.0
+        if pct >= 0.05:
+            out += f" Up: {pct:.1f}%"
+        elif pct <= -0.05:
+            out += f" Dn: {abs(pct):.1f}%"
     if daily_rsi is not None:
         out += f" & D-RSI: {daily_rsi:.2f}"
+    if ema_d1 is not None:
+        opd = ">" if ema_d1[0] else "<"
+        out += f" & D-EMA {opd} {_tv_num(ema_d1[1])}"
     return out
 
 
-def _append_daily_rsi_if_missing(log_obj: dict[str, Any], d1_bars: list[Bar]) -> None:
-    msg = str(log_obj.get("message") or "")
-    if "& D-RSI:" in msg or len(d1_bars) < 22:
+async def _enrich_log_lazy(
+    hub: CentralMarketHub,
+    log_obj: dict[str, Any],
+    lead: str,
+    bars_by_tf: dict[str, list[Bar]],
+    sym: str,
+    ex: str,
+    tok: Optional[str],
+    latest_price: Optional[float],
+    live_prev_close: Optional[float],
+) -> None:
+    missing = [tf for tf in ("m3", "d1") if tf not in bars_by_tf]
+    if missing:
+        fetched = await asyncio.gather(
+            *(hub.get_candles(sym, tf=tf, exchange=ex, token=tok or None) for tf in missing)
+        )
+        for tf, bars in zip(missing, fetched):
+            bars_by_tf[tf] = bars
+    if not lead:
         return
-    snap = compute_wilder_rsi([b.close for b in d1_bars], 14)
-    if snap:
-        log_obj["message"] = f"{msg} & D-RSI: {snap[0]:.2f}"
+    m3_bars = bars_by_tf.get("m3") or []
+    d1_bars = bars_by_tf.get("d1") or []
+    prev_c = (
+        live_prev_close
+        if (live_prev_close is not None and live_prev_close > 0)
+        else (d1_bars[-2].close if len(d1_bars) >= 2 else None)
+    )
+    d_rsi = compute_wilder_rsi([b.close for b in d1_bars], 14) if len(d1_bars) >= 22 else None
+    suffix = _tv_context_suffix(
+        latest_price=latest_price,
+        prev_day_close=prev_c,
+        ema_3m=_ema9_21(m3_bars),
+        daily_rsi=d_rsi[0] if d_rsi else None,
+        ema_d1=_ema9_21(d1_bars),
+    )
+    log_obj["message"] = f"{lead}{suffix}"
 
 
 def evaluate_target(
@@ -164,7 +211,7 @@ def evaluate_target(
     is_usd = classify_market(symbol, exch) in ("CRYPTO", "US")
     curr_sym = "$" if is_usd else "₹"
     group_name = str(rule.get("group_name") or "").strip()
-    alert_title = f"Alert on {group_name}" if (is_group and group_name) else f"Alert on {symbol}"
+    alert_title = f"Alert on {symbol}"
 
     def safe_bars(tf: str) -> Optional[list[Bar]]:
         raw = bars_by_tf.get(tf) or []
@@ -181,6 +228,7 @@ def evaluate_target(
     active_tf_label = _TF_LABEL.get(base_tf, "1m")
     matched = False
     title = alert_title
+    lead_msg = ""
     msg = ""
 
     primary_raw = bars_by_tf.get(base_tf) or []
@@ -189,6 +237,7 @@ def evaluate_target(
         if (live_ltp is not None and live_ltp > 0)
         else (primary_raw[-1].close if primary_raw else None)
     )
+    m3_bars_all = bars_by_tf.get("m3") or []
     d1_bars_all = bars_by_tf.get("d1") or []
     resolved_prev_close = (
         live_prev_close
@@ -197,10 +246,11 @@ def evaluate_target(
     )
     d1_rsi_snap = compute_wilder_rsi([b.close for b in d1_bars_all], 14) if len(d1_bars_all) >= 22 else None
     suffix = _tv_context_suffix(
-        symbol=symbol,
         latest_price=latest_price,
         prev_day_close=resolved_prev_close,
+        ema_3m=_ema9_21(m3_bars_all),
         daily_rsi=d1_rsi_snap[0] if d1_rsi_snap else None,
+        ema_d1=_ema9_21(d1_bars_all),
     )
 
     if rtype == "price":
@@ -213,7 +263,8 @@ def evaluate_target(
         matched = evaluate_condition(condition, latest_price, prev_price, target_val)
         tf_up = _TF_LABEL.get(base_tf, "1m").upper()
         title = alert_title
-        msg = f"Price {tf_up} {_tv_cond_op(condition)} {_tv_num(target_val)}{suffix}"
+        lead_msg = f"Price {tf_up} {_tv_cond_op(condition)} {_tv_num(target_val)}"
+        msg = f"{lead_msg}{suffix}"
 
     elif rtype == "rsi":
         bars = safe_bars(base_tf)
@@ -229,7 +280,8 @@ def evaluate_target(
         matched = evaluate_condition(condition, curr_rsi, prev_rsi, target_val, target_max=rsi_max)
         tf_up = _TF_LABEL.get(base_tf, "1m").upper()
         title = alert_title
-        msg = f"RSI {tf_up} {_tv_cond_op(condition)} {curr_rsi:.1f}{suffix}"
+        lead_msg = f"RSI {tf_up} {_tv_cond_op(condition)} {curr_rsi:.1f}"
+        msg = f"{lead_msg}{suffix}"
 
     elif rtype == "emaPrice":
         bars = safe_bars(base_tf)
@@ -247,7 +299,8 @@ def evaluate_target(
         matched = evaluate_condition(condition, curr_c, prev_c, curr_e, prev_e)
         tf_up = _TF_LABEL.get(base_tf, "1m").upper()
         title = alert_title
-        msg = f"Price {tf_up} {_tv_cond_op(condition)} EMA({ema_period}){suffix}"
+        lead_msg = f"Price {tf_up} {_tv_cond_op(condition)} EMA({ema_period})"
+        msg = f"{lead_msg}{suffix}"
 
     elif rtype == "emaCross":
         bars = safe_bars(base_tf)
@@ -265,7 +318,8 @@ def evaluate_target(
         matched = evaluate_condition(condition, fast[0], fast[1], slow[0], slow[1])
         tf_up = _TF_LABEL.get(base_tf, "1m").upper()
         title = alert_title
-        msg = f"EMA({ema_period}) {tf_up} {_tv_cond_op(condition)} EMA({ema_slow}){suffix}"
+        lead_msg = f"EMA({ema_period}) {tf_up} {_tv_cond_op(condition)} EMA({ema_slow})"
+        msg = f"{lead_msg}{suffix}"
 
     elif rtype == "combo":
         checks: list[bool] = []
@@ -386,13 +440,13 @@ def evaluate_target(
             )
         else:
             still_locked_side = bool(side_states) and all(side_states)
-        lead_str = (
+        lead_msg = (
             f"RSI {_TF_LABEL.get(str(rule.get('rsi_tf') or base_tf), '1m').upper()} {_tv_cond_op(fast_rsi_cond)} {fast_rsi_val:.1f}"
             if fast_rsi_val is not None
             else (parts[0] if parts else "MTF Combo")
         )
         title = alert_title
-        msg = f"{lead_str}{suffix}"
+        msg = f"{lead_msg}{suffix}"
 
     if current_val is None:
         return {"matched": False, "next_armed_locked": prev_armed_locked}
@@ -426,7 +480,7 @@ def evaluate_target(
         "timeframe": active_tf_label,
         "triggered_value": current_val,
         "triggered_at": now_iso,
-        "source": "Group Scan • Central Server" if is_group else "Central Server",
+        "source": f"{group_name} • Central Server" if (is_group and group_name) else "Central Server",
     }
     return {
         "matched": True,
@@ -434,6 +488,7 @@ def evaluate_target(
         "bar_iso": bar_iso,
         "now_iso": now_iso,
         "next_armed_locked": next_armed_locked,
+        "lead": lead_msg,
         "log": log_obj,
     }
 
@@ -560,9 +615,17 @@ class CentralAlertEngine:
                     rule["last_triggered_at"] = res["now_iso"]
                     rule["last_evaluated_bar_iso"] = res["bar_iso"]
                     lg = res["log"]
-                    if "d1" not in bars_by_tf:
-                        d1_lazy = await self.hub.get_candles(sym, tf="d1", exchange=ex, token=tok or None)
-                        _append_daily_rsi_if_missing(lg, d1_lazy)
+                    await _enrich_log_lazy(
+                        self.hub,
+                        lg,
+                        str(res.get("lead") or ""),
+                        bars_by_tf,
+                        sym,
+                        ex,
+                        tok,
+                        q.ltp if q else None,
+                        q.prev_close if q else None,
+                    )
                     fired_logs.append(lg)
                     await self._dispatch_notification(fcm_token, dev_id, lg, ex, str(rule.get("timeframe") or "m1"))
                 updated_rules.append(rule)
@@ -606,9 +669,18 @@ class CentralAlertEngine:
                         is_group=True,
                         zero_fake_override=zero_fake,
                     )
-                    if res.get("matched") and res.get("log") and "d1" not in bars_by_tf:
-                        d1_lazy = await self.hub.get_candles(sym, tf="d1", exchange=ex, token=tok or None)
-                        _append_daily_rsi_if_missing(res["log"], d1_lazy)
+                    if res.get("matched") and res.get("log"):
+                        await _enrich_log_lazy(
+                            self.hub,
+                            res["log"],
+                            str(res.get("lead") or ""),
+                            bars_by_tf,
+                            sym,
+                            ex,
+                            tok,
+                            q.ltp if q else None,
+                            q.prev_close if q else None,
+                        )
                     return sym, ex, tok, res
 
                 member_outcomes = await asyncio.gather(*(_eval_group_member(s) for s in group_syms))
