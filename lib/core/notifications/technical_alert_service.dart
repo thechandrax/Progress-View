@@ -54,6 +54,7 @@ class TechnicalAlertService {
   static const String _kAlertsKey = 'progress_plus_technical_alerts_v1';
   static const String _kGroupsKey = 'progress_plus_stock_groups_v1';
   static const String _kHistoryKey = 'progress_plus_technical_alert_history_v1';
+  static const String _kHistoryClearedAtKey = 'progress_plus_technical_alert_history_cleared_at_v1';
   static const String _kBgMonitorEnabledKey = 'progress_plus_tech_bg_monitor_v1';
   static const String _kLocalPhoneScannerKey = 'progress_plus_local_phone_scanner_v1';
   static const String _kMarketHoursOnlyKey = 'progress_plus_tech_market_hours_only_v1';
@@ -286,8 +287,11 @@ class TechnicalAlertService {
   }
 
   Future<void> clearHistory() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kHistoryClearedAtKey, DateTime.now().toUtc().toIso8601String());
     await saveHistory([]);
     unreadTriggerCount.value = 0;
+    CentralServerClient.instance.clearHistoryOnServer().catchError((_) => false);
   }
 
   Future<bool> isBackgroundMonitorEnabled() async {
@@ -349,9 +353,15 @@ class TechnicalAlertService {
   /// Merges cloud-triggered logs (from WebSocket or /api/v1/history) into local Alert History.
   Future<int> mergeCloudLogs(List<Map<String, dynamic>> rawLogs) async {
     if (rawLogs.isEmpty) return 0;
+    final prefs = await SharedPreferences.getInstance();
+    final clearedAtStr = prefs.getString(_kHistoryClearedAtKey);
+    final clearedAt = clearedAtStr != null ? DateTime.tryParse(clearedAtStr)?.toUtc() : null;
+
     final parsed = rawLogs
         .map((m) => AlertTriggerLog.fromMap(Map<String, dynamic>.from(m)))
-        .where((l) => l.symbol.isNotEmpty)
+        .where((l) =>
+            l.symbol.isNotEmpty &&
+            (clearedAt == null || l.triggeredAt.toUtc().isAfter(clearedAt)))
         .toList();
     if (parsed.isEmpty) return 0;
 
@@ -1798,8 +1808,12 @@ class TechnicalAlertService {
       }
 
       if (nativeLogsJson != null && nativeLogsJson.isNotEmpty) {
+        final prefs = await SharedPreferences.getInstance();
+        final clearedAtStr = prefs.getString(_kHistoryClearedAtKey);
+        final clearedAt = clearedAtStr != null ? DateTime.tryParse(clearedAtStr)?.toUtc() : null;
         final decodedLogs = (jsonDecode(nativeLogsJson) as List)
             .map((e) => AlertTriggerLog.fromMap(Map<String, dynamic>.from(e as Map)))
+            .where((l) => clearedAt == null || l.triggeredAt.toUtc().isAfter(clearedAt))
             .toList();
         if (decodedLogs.isNotEmpty) {
           final history = await getHistory();

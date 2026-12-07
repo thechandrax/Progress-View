@@ -1275,23 +1275,11 @@ void main() {
     expect(find.text('Include EMA #1'), findsOneWidget);
     expect(find.text('Include EMA #2'), findsOneWidget);
     expect(find.text('Include Stock Price (Optional)'), findsNothing);
-    expect(find.text('Day Up Down Percent'), findsOneWidget);
+    expect(find.text('Day Up Down (%)'), findsOneWidget);
+    expect(find.text('Reset'), findsNothing);
     expect(find.text('Reset <'), findsNothing);
     expect(find.textContaining('Multi-Timeframe'), findsNothing);
     expect(find.textContaining('Preset:'), findsNothing);
-    await tester.scrollUntilVisible(
-      find.text('Reset'),
-      250,
-      scrollable: sheetScrollable,
-    );
-    await tester.pump();
-    expect(find.text('Reset'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('EMA Cross'),
-      -250,
-      scrollable: sheetScrollable,
-    );
-    await tester.pump();
 
     // Switch to EMA Cross -> Price [Above/Below] [50/100] EMA [Checkbox] layout
     await tester.tap(find.text('EMA Cross'));
@@ -1662,8 +1650,16 @@ void main() {
     expect(find.text('Positions (0)'), findsOneWidget); // Demo has 0 positions!
     await tester.tap(find.text('Algo Trading'));
     await tester.pumpAndSettle();
-    expect(find.text('Watchlist (1)'), findsOneWidget);
     expect(find.text('Positions (1)'), findsOneWidget); // Algo has 1 averaged position!
+    expect(find.text('Analytics'), findsOneWidget);
+    expect(find.text('Watchlist (1)'), findsOneWidget);
+    final posX = tester.getTopLeft(find.text('Positions (1)')).dx;
+    final anaX = tester.getTopLeft(find.text('Analytics')).dx;
+    final watchX = tester.getTopLeft(find.text('Watchlist (1)')).dx;
+    expect(posX, lessThan(anaX));
+    expect(anaX, lessThan(watchX));
+    await tester.tap(find.text('Watchlist (1)'));
+    await tester.pumpAndSettle();
     expect(find.text('Fully Auto Algo Trading'), findsOneWidget);
     expect(find.text('RELIANCE (10 Qty)'), findsOneWidget);
 
@@ -1673,7 +1669,92 @@ void main() {
     await demo.resetDemoAccount();
   });
 
-  test('TechnicalAlertRule priceDownIsUp serializes & updates Day Up summary cleanly', () {
+  test('Algo Group Watchlist executes Buy/Sell on member stocks & Clear History blocks stale cloud logs', () async {
+    SharedPreferences.setMockInitialValues({});
+    final algo = AlgoTradingService.instance;
+    await algo.resetAlgoAccount();
+    await algo.setAverageSameStock(false);
+    await algo.setAlgoAutoTradeEnabled(true);
+
+    await algo.upsertAlgoRule(
+      DemoAlgoRule(
+        id: 'algo_grp_1',
+        symbol: 'GROUP:IT Giants',
+        groupId: 'grp_it',
+        groupName: 'IT Giants',
+        groupSymbols: const ['TCS', 'INFY'],
+        qty: 5,
+        buyAlertId: 'buy_grp_it',
+        buyAlertLabel: 'IT Giants RSI < 30',
+        sellAlertId: 'sell_grp_it',
+        sellAlertLabel: 'IT Giants RSI > 70',
+        createdAt: DateTime(2026, 12, 7, 11, 0),
+      ),
+    );
+    await algo.processTriggeredAlertLogs([
+      AlertTriggerLog(
+        id: 'glog_1',
+        alertId: 'buy_grp_it',
+        symbol: 'INFY',
+        title: 'Alert on INFY at 1800.00',
+        message: 'RSI 3M < 30',
+        timeframe: '3m',
+        triggeredValue: 28.0,
+        triggeredAt: DateTime(2026, 12, 7, 11, 5),
+      ),
+    ]);
+    expect(algo.openPositions.length, 1);
+    expect(algo.openPositions.first.symbol, 'INFY');
+    expect(algo.openPositions.first.qty, 5);
+    await algo.deleteAlgoRule('algo_grp_1');
+    await algo.resetAlgoAccount();
+
+    // Clear History timestamp filter: old logs prior to clear are ignored; only newer logs merge!
+    final alertSvc = TechnicalAlertService.instance;
+    await alertSvc.saveHistory([
+      AlertTriggerLog(
+        id: 'old_1',
+        alertId: 'a1',
+        symbol: 'RELIANCE',
+        title: 'Old Alert',
+        message: 'Old',
+        timeframe: '1m',
+        triggeredValue: 1300.0,
+        triggeredAt: DateTime.now().subtract(const Duration(hours: 2)),
+      ),
+    ]);
+    await alertSvc.clearHistory();
+    expect(await alertSvc.getHistory(), isEmpty);
+
+    await alertSvc.mergeCloudLogs([
+      {
+        'id': 'old_1',
+        'alert_id': 'a1',
+        'symbol': 'RELIANCE',
+        'title': 'Old Alert',
+        'message': 'Old',
+        'timeframe': '1m',
+        'triggered_value': 1300.0,
+        'triggered_at': DateTime.now().subtract(const Duration(hours: 2)).toIso8601String(),
+      },
+      {
+        'id': 'fresh_2',
+        'alert_id': 'a1',
+        'symbol': 'TCS',
+        'title': 'Alert on TCS at 3900.00',
+        'message': 'RSI 1M > 60',
+        'timeframe': '1m',
+        'triggered_value': 62.0,
+        'triggered_at': DateTime.now().add(const Duration(seconds: 2)).toIso8601String(),
+      },
+    ]);
+    final afterMerge = await alertSvc.getHistory();
+    expect(afterMerge.length, 1);
+    expect(afterMerge.first.id, 'fresh_2');
+    await alertSvc.clearHistory();
+  });
+
+  test('TechnicalAlertRule priceDownIsUp & spaced EMA (50) formatting work cleanly', () {
     final upRule = TechnicalAlertRule(
       id: 'up_1',
       symbol: 'INFY',

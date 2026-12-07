@@ -296,6 +296,22 @@ class ServerStorage:
         async with self._lock:
             return list((self._state["history"].get(device_id) or [])[:limit])
 
+    async def clear_history(self, device_id: str) -> None:
+        async with self._lock:
+            self._state["history"][device_id] = []
+            self._save_local()
+        if self.settings.has_supabase:
+            url = f"{self.settings.supabase_url}/rest/v1/alert_history"
+            try:
+                async with httpx.AsyncClient(timeout=8.0) as client:
+                    await client.delete(
+                        url,
+                        headers=self._supabase_headers(),
+                        params={"device_id": f"eq.{device_id}"},
+                    )
+            except Exception as exc:
+                log.warning("Supabase history clear failed: %s", exc)
+
     async def _push_device_to_supabase(self, record: dict[str, Any]) -> None:
         url = f"{self.settings.supabase_url}/rest/v1/user_sync_state"
         snap_payload = dict(record.get("backup_snapshot") or {}) if isinstance(record.get("backup_snapshot"), dict) else None

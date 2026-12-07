@@ -211,7 +211,7 @@ class AlgoTradingService extends ChangeNotifier {
       bool handledForLog = false;
       for (int i = 0; i < _algoRules.length; i++) {
         final rule = _algoRules[i];
-        if (!rule.enabled || rule.symbol != sym) continue;
+        if (!rule.enabled || !rule.matchesSymbol(sym)) continue;
 
         final isBuyTrigger = rule.buyAlertId != null && rule.buyAlertId == log.alertId;
         final isSellTrigger = rule.sellAlertId != null && rule.sellAlertId == log.alertId;
@@ -245,7 +245,7 @@ class AlgoTradingService extends ChangeNotifier {
             );
             _algoRules[i] = rule.copyWith(
               totalBuys: rule.totalBuys + 1,
-              lastActionText: 'Auto-Buy ${rule.qty} @ ₹${execPrice.toStringAsFixed(2)}',
+              lastActionText: 'Auto-Buy ${rule.qty} $sym @ ₹${execPrice.toStringAsFixed(2)}',
               lastActionAt: DateTime.now(),
             );
             executedCount++;
@@ -253,7 +253,7 @@ class AlgoTradingService extends ChangeNotifier {
             stateMutated = true;
           } catch (err) {
             _algoRules[i] = rule.copyWith(
-              lastActionText: 'Buy failed: $err',
+              lastActionText: 'Buy $sym failed: $err',
               lastActionAt: DateTime.now(),
             );
             stateMutated = true;
@@ -264,7 +264,7 @@ class AlgoTradingService extends ChangeNotifier {
               .toList();
           if (matchingOpen.isEmpty) {
             _algoRules[i] = rule.copyWith(
-              lastActionText: 'Sell signal @ ₹${execPrice.toStringAsFixed(2)} (no open position)',
+              lastActionText: 'Sell $sym @ ₹${execPrice.toStringAsFixed(2)} (no open position)',
               lastActionAt: DateTime.now(),
             );
             handledForLog = true;
@@ -281,7 +281,7 @@ class AlgoTradingService extends ChangeNotifier {
             }
             _algoRules[i] = rule.copyWith(
               totalSells: rule.totalSells + 1,
-              lastActionText: 'Auto-Sell $soldQty @ ₹${execPrice.toStringAsFixed(2)}',
+              lastActionText: 'Auto-Sell $soldQty $sym @ ₹${execPrice.toStringAsFixed(2)}',
               lastActionAt: DateTime.now(),
             );
             executedCount++;
@@ -291,7 +291,7 @@ class AlgoTradingService extends ChangeNotifier {
         }
       }
 
-      if (handledForLog || _algoRules.any((r) => r.symbol == sym)) {
+      if (handledForLog || _algoRules.any((r) => r.matchesSymbol(sym))) {
         _processedAlertLogIds.add(log.id);
         stateMutated = true;
       }
@@ -318,16 +318,20 @@ class AlgoTradingService extends ChangeNotifier {
       if (!rule.enabled) continue;
       if (rule.targetProfitPct == null && rule.stopLossPct == null) continue;
 
-      final openForSym = _ledger.openPositions
-          .where((p) => p.symbol == rule.symbol && p.isBuy && p.currentLtp > 0)
+      final openForRule = _ledger.openPositions
+          .where((p) =>
+              p.isBuy &&
+              p.currentLtp > 0 &&
+              (p.algoRuleId == rule.id || rule.matchesSymbol(p.symbol)))
           .toList();
-      if (openForSym.isEmpty) continue;
+      if (openForRule.isEmpty) continue;
 
       int soldQty = 0;
       double lastExitLtp = 0;
+      String? lastSoldSym;
       String? triggerReason;
 
-      for (final pos in openForSym) {
+      for (final pos in openForRule) {
         final pct = pos.unrealizedPnlPercent;
         final hitTp = rule.targetProfitPct != null &&
             rule.targetProfitPct! > 0 &&
@@ -347,6 +351,7 @@ class AlgoTradingService extends ChangeNotifier {
         )) {
           soldQty += pos.qty;
           lastExitLtp = pos.currentLtp;
+          lastSoldSym = pos.symbol;
           triggerReason = reason;
           closedCount++;
           mutated = true;
@@ -356,7 +361,7 @@ class AlgoTradingService extends ChangeNotifier {
       if (soldQty > 0 && triggerReason != null) {
         _algoRules[i] = _algoRules[i].copyWith(
           totalSells: _algoRules[i].totalSells + 1,
-          lastActionText: '$triggerReason ($soldQty @ ₹${lastExitLtp.toStringAsFixed(2)})',
+          lastActionText: '$triggerReason ($soldQty ${lastSoldSym ?? rule.symbol} @ ₹${lastExitLtp.toStringAsFixed(2)})',
           lastActionAt: DateTime.now(),
         );
       }

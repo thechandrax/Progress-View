@@ -187,6 +187,9 @@ class DemoAlgoRule {
   final String id;
   final String symbol;
   final String exchange;
+  final String? groupId;
+  final String? groupName;
+  final List<String> groupSymbols;
   final int qty;
   final String? buyAlertId;
   final String buyAlertLabel;
@@ -205,6 +208,9 @@ class DemoAlgoRule {
     required this.id,
     required this.symbol,
     this.exchange = 'NSE',
+    this.groupId,
+    this.groupName,
+    this.groupSymbols = const [],
     required this.qty,
     this.buyAlertId,
     this.buyAlertLabel = 'None',
@@ -220,10 +226,21 @@ class DemoAlgoRule {
     required this.createdAt,
   });
 
+  bool get isGroupRule =>
+      groupSymbols.isNotEmpty || (groupId != null && groupId!.isNotEmpty);
+
+  bool matchesSymbol(String sym) {
+    final clean = sym.trim().toUpperCase();
+    return isGroupRule ? groupSymbols.contains(clean) : symbol == clean;
+  }
+
   DemoAlgoRule copyWith({
     String? id,
     String? symbol,
     String? exchange,
+    String? groupId,
+    String? groupName,
+    List<String>? groupSymbols,
     int? qty,
     String? buyAlertId,
     String? buyAlertLabel,
@@ -241,11 +258,15 @@ class DemoAlgoRule {
     bool clearSellAlert = false,
     bool clearTargetProfit = false,
     bool clearStopLoss = false,
+    bool clearGroup = false,
   }) {
     return DemoAlgoRule(
       id: id ?? this.id,
       symbol: symbol ?? this.symbol,
       exchange: exchange ?? this.exchange,
+      groupId: clearGroup ? null : (groupId ?? this.groupId),
+      groupName: clearGroup ? null : (groupName ?? this.groupName),
+      groupSymbols: clearGroup ? const [] : (groupSymbols ?? this.groupSymbols),
       qty: qty ?? this.qty,
       buyAlertId: clearBuyAlert ? null : (buyAlertId ?? this.buyAlertId),
       buyAlertLabel: buyAlertLabel ?? this.buyAlertLabel,
@@ -267,6 +288,9 @@ class DemoAlgoRule {
       'id': id,
       'symbol': symbol,
       'exchange': exchange,
+      'group_id': groupId,
+      'group_name': groupName,
+      'group_symbols': groupSymbols,
       'qty': qty,
       'buy_alert_id': buyAlertId,
       'buy_alert_label': buyAlertLabel,
@@ -284,10 +308,18 @@ class DemoAlgoRule {
   }
 
   factory DemoAlgoRule.fromMap(Map<String, dynamic> map) {
+    final rawGroupSyms = (map['group_symbols'] as List?)
+            ?.map((e) => e.toString().trim().toUpperCase())
+            .where((s) => s.isNotEmpty)
+            .toList() ??
+        const <String>[];
     return DemoAlgoRule(
       id: map['id']?.toString() ?? 'algo_${DateTime.now().microsecondsSinceEpoch}',
       symbol: (map['symbol']?.toString() ?? '').trim().toUpperCase(),
       exchange: (map['exchange']?.toString() ?? 'NSE').trim().toUpperCase(),
+      groupId: map['group_id']?.toString(),
+      groupName: map['group_name']?.toString(),
+      groupSymbols: rawGroupSyms,
       qty: ((map['qty'] as num?)?.toInt() ?? 1).clamp(1, 1000000),
       buyAlertId: map['buy_alert_id']?.toString(),
       buyAlertLabel: map['buy_alert_label']?.toString() ?? 'None',

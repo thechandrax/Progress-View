@@ -350,6 +350,15 @@ def create_app(
         hist = await storage.get_history(device_id, limit=limit)
         return {"device_id": device_id, "history": hist}
 
+    @app.delete("/api/v1/history/{device_id}")
+    async def clear_history(
+        device_id: str,
+        authorization: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        await _require_owner(device_id, authorization)
+        await storage.clear_history(device_id)
+        return {"ok": True, "device_id": device_id}
+
     @app.post("/api/v1/alerts/check-now")
     async def check_alerts_now(
         device_id: Optional[str] = Query(default=None),

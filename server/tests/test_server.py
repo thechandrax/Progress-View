@@ -275,6 +275,13 @@ def test_fastapi_sync_quotes_candles_and_alert_trigger(tmp_path: Path) -> None:
         assert test_push.json()["ws_sent"] is True
         assert test_push.json()["has_fcm_token"] is True
 
+        clr = client.delete("/api/v1/history/dev_test_1")
+        assert clr.status_code == 200
+        assert clr.json()["ok"] is True
+        pulled3 = client.get("/api/v1/sync/dev_test_1")
+        assert pulled3.status_code == 200
+        assert pulled3.json()["history"] == []
+
 
 def test_format_alert_message_up_down_and_custom_config() -> None:
     title = format_alert_title(symbol="XRPUSDT", latest_price=0.7843)

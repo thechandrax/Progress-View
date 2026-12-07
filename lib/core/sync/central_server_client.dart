@@ -654,6 +654,29 @@ class CentralServerClient {
     return [];
   }
 
+  Future<bool> clearHistoryOnServer() async {
+    await ensureLoaded();
+    if (!isEnabled || Platform.environment.containsKey('FLUTTER_TEST')) return false;
+    try {
+      final res = await _dio.delete(
+        '$_serverUrl/api/v1/history/$syncOwnerId',
+        options: _authOptions(),
+      );
+      return res.statusCode == 200;
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && await refreshAuthIfNeeded()) {
+        try {
+          final retry = await _dio.delete(
+            '$_serverUrl/api/v1/history/$syncOwnerId',
+            options: _authOptions(),
+          );
+          return retry.statusCode == 200;
+        } catch (_) {}
+      }
+    } catch (_) {}
+    return false;
+  }
+
   Future<Map<String, dynamic>> sendTestPush([String? overrideUrl]) async {
     await ensureLoaded();
     final base = _normalizeUrl(overrideUrl ?? _serverUrl);

@@ -126,7 +126,8 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
             .map((p) => '${p.symbol}.NS'),
         ..._algoService.algoRules
             .where((r) => r.enabled && r.exchange == 'NSE')
-            .map((r) => '${r.symbol}.NS'),
+            .expand((r) => r.isGroupRule ? r.groupSymbols : [r.symbol])
+            .map((s) => '$s.NS'),
       };
 
       // Top F&O Stocks and Major Indices for real-time polling
@@ -1376,9 +1377,9 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
               labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
               tabs: isAlgo
                   ? [
-                      Tab(text: 'Watchlist (${_algoService.algoRules.length})'),
                       Tab(text: 'Positions (${_algoService.openPositions.length})'),
                       const Tab(text: 'Analytics'),
+                      Tab(text: 'Watchlist (${_algoService.algoRules.length})'),
                     ]
                   : [
                       const Tab(text: 'Trade F&O'),
@@ -1397,9 +1398,9 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                 ? TabBarView(
                     controller: _algoTabController,
                     children: [
-                      _buildAlgoTradingTab(),
                       _buildOpenPositionsTab(summary, isAlgo: true),
                       _buildAnalyticsTab(summary, isAlgo: true),
+                      _buildAlgoTradingTab(),
                     ],
                   )
                 : TabBarView(
@@ -2120,7 +2121,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                   icon: Icon(isAlgo ? Icons.auto_mode_rounded : Icons.add_shopping_cart, size: 17),
                   onPressed: () {
                     if (isAlgo) {
-                      _algoTabController.animateTo(0);
+                      _algoTabController.animateTo(2);
                     } else {
                       _demoTabController.animateTo(0);
                     }
@@ -2430,15 +2431,52 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                   children: [
                     Row(
                       children: [
-                        StockLogoAvatar(symbol: r.symbol, size: 32),
+                        if (r.isGroupRule)
+                          Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEEF2FF),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: const Color(0xFFC7D2FE)),
+                            ),
+                            child: const Icon(Icons.workspaces_rounded, size: 17, color: Color(0xFF4338CA)),
+                          )
+                        else
+                          StockLogoAvatar(symbol: r.symbol, size: 32),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                '${r.symbol} (${r.qty} Qty)',
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                              Row(
+                                children: [
+                                  if (r.isGroupRule) ...[
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFEEF2FF),
+                                        borderRadius: BorderRadius.circular(4),
+                                        border: Border.all(color: const Color(0xFFC7D2FE)),
+                                      ),
+                                      child: Text(
+                                        'GROUP (${r.groupSymbols.length})',
+                                        style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFF4338CA)),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                  ],
+                                  Expanded(
+                                    child: Text(
+                                      r.isGroupRule
+                                          ? '${r.groupName ?? 'Stock Group'} (${r.qty} Qty/stock)'
+                                          : '${r.symbol} (${r.qty} Qty)',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                                    ),
+                                  ),
+                                ],
                               ),
                               Text(
                                 'Buys: ${r.totalBuys} • Sells: ${r.totalSells}',
@@ -2550,9 +2588,14 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
 
   Future<void> _showAddOrEditAlgoRuleSheet({DemoAlgoRule? existing}) async {
     final alerts = await TechnicalAlertService.instance.getAlerts();
+    final groups = await TechnicalAlertService.instance.getGroups();
     if (!mounted) return;
 
-    final symCtrl = TextEditingController(text: existing?.symbol ?? '');
+    bool isGroupTarget = existing?.isGroupRule ?? false;
+    String? selectedGroupId = existing?.groupId ?? (groups.isNotEmpty ? groups.first.id : null);
+    final symCtrl = TextEditingController(
+      text: (existing != null && !existing.isGroupRule) ? existing.symbol : '',
+    );
     final qtyCtrl = TextEditingController(text: '${existing?.qty ?? 10}');
     final tpCtrl = TextEditingController(
       text: existing?.targetProfitPct != null ? existing!.targetProfitPct!.toStringAsFixed(1) : '',
@@ -2608,7 +2651,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          existing != null ? 'Edit Algo Stock Rule' : 'Add Algo Stock Rule',
+                          existing != null ? 'Edit Algo Watchlist Rule' : 'Add Algo Watchlist Rule',
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                         ),
                         IconButton(
@@ -2618,38 +2661,112 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                       ],
                     ),
                     const SizedBox(height: 8),
-                    TextField(
-                      controller: symCtrl,
-                      textCapitalization: TextCapitalization.characters,
-                      onChanged: (_) => setModalState(() {}),
-                      decoration: InputDecoration(
-                        labelText: 'Stock / Symbol (e.g. RELIANCE, BTCUSDT)',
-                        prefixIcon: const Icon(Icons.search, color: Color(0xFF0D9488)),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ChoiceChip(
+                            selected: !isGroupTarget,
+                            selectedColor: const Color(0xFFCCFBF1),
+                            label: Center(
+                              child: Text(
+                                'Single Stock',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: !isGroupTarget ? const Color(0xFF0F766E) : const Color(0xFF334155),
+                                ),
+                              ),
+                            ),
+                            onSelected: (_) => setModalState(() => isGroupTarget = false),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ChoiceChip(
+                            selected: isGroupTarget,
+                            selectedColor: const Color(0xFFEEF2FF),
+                            label: Center(
+                              child: Text(
+                                'Stock Group',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: isGroupTarget ? const Color(0xFF4338CA) : const Color(0xFF334155),
+                                ),
+                              ),
+                            ),
+                            onSelected: (_) {
+                              if (groups.isEmpty) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Create a Stock Group in Alerts -> Groups first.')),
+                                );
+                                return;
+                              }
+                              setModalState(() {
+                                isGroupTarget = true;
+                                selectedGroupId ??= groups.first.id;
+                              });
+                            },
+                          ),
+                        ),
+                      ],
                     ),
-                    if (matches.isNotEmpty && !matches.any((m) => m.symbol == q))
-                      Container(
-                        margin: const EdgeInsets.only(top: 6),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                    const SizedBox(height: 10),
+                    if (isGroupTarget) ...[
+                      DropdownButtonFormField<String>(
+                        initialValue: groups.any((g) => g.id == selectedGroupId)
+                            ? selectedGroupId
+                            : (groups.isNotEmpty ? groups.first.id : null),
+                        isExpanded: true,
+                        decoration: InputDecoration(
+                          labelText: 'Select Stock Group (Same Rule Applies to All)',
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                         ),
-                        child: Column(
-                          children: matches.map((s) {
-                            return ListTile(
-                              dense: true,
-                              title: Text(s.symbol, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                              subtitle: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
-                              onTap: () {
-                                symCtrl.text = s.symbol;
-                                setModalState(() {});
-                              },
-                            );
-                          }).toList(),
+                        items: groups
+                            .map((g) => DropdownMenuItem(
+                                  value: g.id,
+                                  child: Text(
+                                    '${g.name} (${g.symbols.length} stocks)',
+                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                  ),
+                                ))
+                            .toList(),
+                        onChanged: (v) => setModalState(() => selectedGroupId = v),
+                      ),
+                    ] else ...[
+                      TextField(
+                        controller: symCtrl,
+                        textCapitalization: TextCapitalization.characters,
+                        onChanged: (_) => setModalState(() {}),
+                        decoration: InputDecoration(
+                          labelText: 'Stock / Symbol (e.g. RELIANCE, BTCUSDT)',
+                          prefixIcon: const Icon(Icons.search, color: Color(0xFF0D9488)),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                         ),
                       ),
+                      if (matches.isNotEmpty && !matches.any((m) => m.symbol == q))
+                        Container(
+                          margin: const EdgeInsets.only(top: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Column(
+                            children: matches.map((s) {
+                              return ListTile(
+                                dense: true,
+                                title: Text(s.symbol, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                subtitle: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
+                                onTap: () {
+                                  symCtrl.text = s.symbol;
+                                  setModalState(() {});
+                                },
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                    ],
                     const SizedBox(height: 12),
                     TextField(
                       controller: qtyCtrl,
@@ -2752,12 +2869,23 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                       icon: const Icon(Icons.save_rounded, size: 18),
                       label: const Text('Save Algo Rule', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                       onPressed: () async {
-                        final cleanSym = symCtrl.text
-                            .trim()
-                            .toUpperCase()
-                            .replaceAll('.NS', '')
-                            .replaceAll('.BO', '');
-                        if (cleanSym.isEmpty) {
+                        final StockGroup? activeGroup = isGroupTarget
+                            ? (groups.where((g) => g.id == selectedGroupId).firstOrNull ?? groups.firstOrNull)
+                            : null;
+                        if (isGroupTarget && activeGroup == null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Please select a valid Stock Group.')),
+                          );
+                          return;
+                        }
+                        final cleanSym = isGroupTarget
+                            ? 'GROUP:${activeGroup!.name}'
+                            : symCtrl.text
+                                .trim()
+                                .toUpperCase()
+                                .replaceAll('.NS', '')
+                                .replaceAll('.BO', '');
+                        if (!isGroupTarget && cleanSym.isEmpty) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(content: Text('Please enter a valid stock symbol.')),
                           );
@@ -2782,6 +2910,10 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                         final rule = DemoAlgoRule(
                           id: existing?.id ?? 'algo_${DateTime.now().microsecondsSinceEpoch}',
                           symbol: cleanSym,
+                          exchange: isGroupTarget ? activeGroup!.exchange : 'NSE',
+                          groupId: isGroupTarget ? activeGroup!.id : null,
+                          groupName: isGroupTarget ? activeGroup!.name : null,
+                          groupSymbols: isGroupTarget ? activeGroup!.symbols : const [],
                           qty: qtyVal,
                           buyAlertId: buyAlertId,
                           buyAlertLabel: buyRule != null ? alertLabel(buyRule) : 'None',

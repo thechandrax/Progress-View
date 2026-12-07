@@ -722,18 +722,6 @@ Future<void> showCreateTechnicalAlertSheet(
   final comboRsi3MaxCtrl = TextEditingController(
     text: existingRule != null ? existingRule.rsi3TargetMax.toStringAsFixed(1) : '85',
   );
-  final existingReset = existingRule?.rsiResetBelow;
-  final rsiResetBelowCtrl = TextEditingController(
-    text: existingReset != null
-        ? existingReset.toStringAsFixed(1)
-        : (existingRule != null
-            ? (existingRule.type == TechnicalAlertType.combo
-                    ? existingRule.rsiTarget
-                    : existingRule.targetValue)
-                .toStringAsFixed(1)
-            : comboRsiCtrl.text),
-  );
-  bool resetManuallyEdited = existingRule?.rsiResetBelow != null;
   final minPriceDownCtrl = TextEditingController(
     text: (existingRule?.minPriceDownPct ?? 0.0).toStringAsFixed(1),
   );
@@ -1385,74 +1373,61 @@ Future<void> showCreateTechnicalAlertSheet(
                                     Row(
                                       children: [
                                         SizedBox(
-                                          width: 62,
+                                          width: 82,
                                           child: buildTfDropdown(
                                             value: rsiItem.tf,
                                             label: 'TF',
                                             onChanged: rsiItem.onTf,
-                                            compact: true,
                                           ),
                                         ),
-                                        const SizedBox(width: 4),
+                                        const SizedBox(width: 8),
                                         Expanded(
                                           child: buildCondDropdown(
                                             value: rsiItem.cond,
-                                            label: 'Rule',
+                                            label: rsiItem.ruleLabel,
                                             onChanged: rsiItem.onCond,
-                                            compact: true,
                                           ),
                                         ),
-                                        const SizedBox(width: 4),
-                                        SizedBox(
-                                          width: rsiItem.cond == AlertCondition.between ? 42 : 48,
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Row(
+                                      children: [
+                                        Expanded(
                                           child: TextField(
                                             controller: rsiItem.valCtrl,
                                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                            style: const TextStyle(fontSize: 12.5),
-                                            onChanged: rsiItem.valCtrl == comboRsiCtrl
-                                                ? (v) {
-                                                    if (!resetManuallyEdited) {
-                                                      rsiResetBelowCtrl.text = v;
-                                                    }
-                                                  }
-                                                : null,
                                             decoration: InputDecoration(
                                               isDense: true,
-                                              contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                                               border: const OutlineInputBorder(),
                                               labelText: rsiItem.cond == AlertCondition.between ? 'Min' : 'Val',
                                             ),
                                           ),
                                         ),
                                         if (rsiItem.cond == AlertCondition.between) ...[
-                                          const SizedBox(width: 4),
-                                          SizedBox(
-                                            width: 42,
+                                          const SizedBox(width: 8),
+                                          Expanded(
                                             child: TextField(
                                               controller: rsiItem.maxCtrl,
                                               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                              style: const TextStyle(fontSize: 12.5),
                                               decoration: const InputDecoration(
                                                 isDense: true,
-                                                contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                                                 border: OutlineInputBorder(),
                                                 labelText: 'Max',
                                               ),
                                             ),
                                           ),
                                         ],
-                                        const SizedBox(width: 4),
+                                        const SizedBox(width: 8),
                                         SizedBox(
-                                          width: 48,
+                                          width: 112,
                                           child: TextField(
                                             controller: rsiItem.periodCtrl,
                                             keyboardType: TextInputType.number,
-                                            style: const TextStyle(fontSize: 12.5),
-                                            decoration: const InputDecoration(
+                                            decoration: InputDecoration(
                                               isDense: true,
-                                              contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                                              border: OutlineInputBorder(),
-                                              labelText: 'Period',
+                                              border: const OutlineInputBorder(),
+                                              labelText: rsiItem.periodLabel,
                                             ),
                                           ),
                                         ),
@@ -1573,12 +1548,12 @@ Future<void> showCreateTechnicalAlertSheet(
                                   const Divider(height: 10),
                                 ],
 
-                                // Day Up Down Percent vs Previous Close
+                                // Day Up Down (%) vs Previous Close
                                 CheckboxListTile(
                                   dense: true,
                                   contentPadding: EdgeInsets.zero,
                                   activeColor: const Color(0xFF0D9488),
-                                  title: const Text('Day Up Down Percent', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                  title: const Text('Day Up Down (%)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                                   value: comboUsePriceDown,
                                   onChanged: (v) => setModalState(() => comboUsePriceDown = v ?? false),
                                 ),
@@ -1598,7 +1573,7 @@ Future<void> showCreateTechnicalAlertSheet(
                                             ),
                                           ),
                                           child: Text(
-                                            comboPriceDownIsUp ? 'Day Up %' : 'Day Down %',
+                                            comboPriceDownIsUp ? 'Day Up (%)' : 'Day Down (%)',
                                             style: TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.bold,
@@ -1914,41 +1889,13 @@ Future<void> showCreateTechnicalAlertSheet(
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(color: const Color(0xFFC7D2FE)),
                           ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  selectedFrequency == AlertFrequency.crossAndReset
-                                      ? (selectedType == TechnicalAlertType.combo && comboUseRsi
-                                          ? 'Cross & Reset: Alerts on cross, locks while held, and auto-resets when RSI returns past Reset Level:'
-                                          : 'Cross & Reset: Alerts when triggered, locks while held, and auto-resets to fire again when it comes back & re-triggers.')
-                                      : (selectedFrequency == AlertFrequency.perCandle
-                                          ? 'Once Per Candle: Fires at most once during each candle bar when true, then waits for the next candle before alerting again.'
-                                          : 'Only Once: Fires a single time when the condition triggers, then automatically turns off this alert.'),
-                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF3730A3)),
-                                ),
-                              ),
-                              if (selectedFrequency == AlertFrequency.crossAndReset &&
-                                  selectedType == TechnicalAlertType.combo &&
-                                  comboUseRsi) ...[
-                                const SizedBox(width: 10),
-                                SizedBox(
-                                  width: 82,
-                                  child: TextField(
-                                    controller: rsiResetBelowCtrl,
-                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                    onChanged: (_) => resetManuallyEdited = true,
-                                    decoration: const InputDecoration(
-                                      isDense: true,
-                                      filled: true,
-                                      fillColor: Colors.white,
-                                      border: OutlineInputBorder(),
-                                      labelText: 'Reset',
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
+                          child: Text(
+                            selectedFrequency == AlertFrequency.crossAndReset
+                                ? 'Cross & Reset: Alerts when triggered, locks while held, and auto-resets to fire again when it comes back & re-triggers.'
+                                : (selectedFrequency == AlertFrequency.perCandle
+                                    ? 'Once Per Candle: Fires at most once during each candle bar when true, then waits for the next candle before alerting again.'
+                                    : 'Only Once: Fires a single time when the condition triggers, then automatically turns off this alert.'),
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF3730A3)),
                           ),
                         ),
 
@@ -2003,7 +1950,6 @@ Future<void> showCreateTechnicalAlertSheet(
                             final comboRsi2Max = (double.tryParse(comboRsi2MaxCtrl.text.trim()) ?? 85.0).clamp(0.0, 100.0);
                             final comboRsi3Target = (double.tryParse(comboRsi3Ctrl.text.trim()) ?? 60.0).clamp(0.0, 100.0);
                             final comboRsi3Max = (double.tryParse(comboRsi3MaxCtrl.text.trim()) ?? 85.0).clamp(0.0, 100.0);
-                            final resetBelow = double.tryParse(rsiResetBelowCtrl.text.trim())?.clamp(0.0, 100.0);
                             final minDownPct = (double.tryParse(minPriceDownCtrl.text.trim()) ?? 0.0).clamp(0.0, 99.0);
 
                             if (selectedType == TechnicalAlertType.price && target <= 0) {
@@ -2069,7 +2015,7 @@ Future<void> showCreateTechnicalAlertSheet(
                               rsiTarget: comboRsiTarget,
                               rsiTargetMax: comboRsiMax,
                               rsiResetBelow: selectedType == TechnicalAlertType.combo
-                                  ? (resetBelow ?? comboRsiTarget)
+                                  ? comboRsiTarget
                                   : target.clamp(0.0, 100.0),
                               isArmedLocked: existingRule?.isArmedLocked ?? false,
                               useRsi2Condition: comboUseRsi2,
@@ -2954,7 +2900,6 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     final alerts = ref.watch(technicalAlertsProvider).valueOrNull ?? [];
     final groups = ref.watch(stockGroupsProvider).valueOrNull ?? [];
     final history = ref.watch(technicalAlertHistoryProvider).valueOrNull ?? [];
-    final displayCfg = ref.watch(alertDisplayConfigProvider).valueOrNull ?? const AlertDisplayConfig();
     _ensureGroupQuotes(groups);
 
     return Scaffold(
@@ -3122,77 +3067,18 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                       )
                     : ListView.builder(
                         padding: const EdgeInsets.fromLTRB(14, 4, 14, 84),
-                        itemCount: alerts.length + 1,
+                        itemCount: alerts.length,
                         itemBuilder: (context, index) {
-                          if (index == 0) {
-                            final previewTitle = displayCfg.formatTitle(symbol: 'XRPUSDT', latestPrice: 0.7843);
-                            final preview = displayCfg.formatMessage(
-                              lead: 'RSI 1M > 56.9',
-                              latestPrice: 0.7843,
-                              prevDayClose: 0.7222,
-                              emaCtx: (isBullish: true, value: 0.7810),
-                              dailyRsi: 27.76,
-                              emaD1: (isBullish: false, value: 0.8396),
-                            );
-                            return InkWell(
-                              borderRadius: BorderRadius.circular(12),
-                              onTap: () => showCustomizeAlertFormatSheet(context, ref),
-                              child: Container(
-                                margin: const EdgeInsets.only(bottom: 8),
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(color: const Color(0xFF99F6E4)),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Icon(Icons.dashboard_customize_outlined, size: 17, color: Color(0xFF0D9488)),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            '$previewTitle (${displayCfg.emaTimeframe.label.toUpperCase()} EMA ${displayCfg.emaFastPeriod}/${displayCfg.emaSlowPeriod})',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.bold,
-                                              color: Color(0xFF0F766E),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            preview,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(fontSize: 10.5, color: Color(0xFF475569)),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    const Text(
-                                      'Edit',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.bold,
-                                        color: Color(0xFF0D9488),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          }
-                          final rule = alerts[index - 1];
+                          final rule = alerts[index];
                           final tfText = rule.type == TechnicalAlertType.price
                               ? 'LTP'
                               : (rule.requiredTimeframes.isNotEmpty
                                   ? rule.requiredTimeframes.map((t) => t.label.toUpperCase()).join('+')
                                   : rule.timeframe.label.toUpperCase());
+                          final marketTag = rule.isCrypto
+                              ? 'CRYPTO'
+                              : (rule.isUsStock ? 'US STOCK' : 'NSE');
+                          final clauses = rule.conditionClauses;
 
                           return Card(
                             margin: const EdgeInsets.only(bottom: 8),
@@ -3200,10 +3086,11 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                               borderRadius: BorderRadius.circular(14),
                               onTap: () => showCreateTechnicalAlertSheet(context, ref, existingRule: rule),
                               child: Padding(
-                                padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+                                padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
+                                    // Row 1: GROUP (N) + Market Type + Name + Switch + Boxed Delete
                                     Row(
                                       children: [
                                         Expanded(
@@ -3225,66 +3112,31 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                                     style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF4338CA)),
                                                   ),
                                                 ),
-                                              if (rule.isCrypto || rule.isUsStock)
-                                                Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                                                  decoration: BoxDecoration(
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: rule.isCrypto
+                                                      ? const Color(0xFFFEF3C7)
+                                                      : (rule.isUsStock ? const Color(0xFFDBEAFE) : const Color(0xFFECFDF5)),
+                                                  borderRadius: BorderRadius.circular(5),
+                                                ),
+                                                child: Text(
+                                                  marketTag,
+                                                  style: TextStyle(
+                                                    fontSize: 9.5,
+                                                    fontWeight: FontWeight.bold,
                                                     color: rule.isCrypto
-                                                        ? const Color(0xFFFEF3C7)
-                                                        : const Color(0xFFDBEAFE),
-                                                    borderRadius: BorderRadius.circular(5),
-                                                  ),
-                                                  child: Text(
-                                                    rule.isCrypto ? 'CRYPTO' : 'US',
-                                                    style: TextStyle(
-                                                      fontSize: 9.5,
-                                                      fontWeight: FontWeight.bold,
-                                                      color: rule.isCrypto
-                                                          ? const Color(0xFFB45309)
-                                                          : const Color(0xFF1D4ED8),
-                                                    ),
+                                                        ? const Color(0xFFB45309)
+                                                        : (rule.isUsStock ? const Color(0xFF1D4ED8) : const Color(0xFF047857)),
                                                   ),
                                                 ),
+                                              ),
                                               Text(
                                                 rule.isGroupRule
                                                     ? (rule.groupName ?? 'Stock Group')
                                                     : rule.symbol,
                                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A)),
                                               ),
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: const Color(0xFFE0E7FF),
-                                                  borderRadius: BorderRadius.circular(5),
-                                                ),
-                                                child: Text(
-                                                  tfText,
-                                                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF3730A3)),
-                                                ),
-                                              ),
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: const Color(0xFFCCFBF1),
-                                                  borderRadius: BorderRadius.circular(5),
-                                                ),
-                                                child: Text(
-                                                  rule.type.displayName,
-                                                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
-                                                ),
-                                              ),
-                                              if (rule.confirmOnCandleClose && rule.type != TechnicalAlertType.price)
-                                                Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                                                  decoration: BoxDecoration(
-                                                    color: const Color(0xFFF1F5F9),
-                                                    borderRadius: BorderRadius.circular(5),
-                                                  ),
-                                                  child: const Text(
-                                                    'No-Fake',
-                                                    style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
-                                                  ),
-                                                ),
                                             ],
                                           ),
                                         ),
@@ -3307,7 +3159,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                               );
                                             },
                                           ),
-                                        const SizedBox(width: 2),
+                                        const SizedBox(width: 4),
                                         _buildToggleSwitch(
                                           value: rule.enabled,
                                           onChanged: (val) async {
@@ -3319,10 +3171,16 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                             ref.invalidate(technicalAlertsProvider);
                                           },
                                         ),
-                                        IconButton(
-                                          icon: const Icon(Icons.delete_outline, size: 19, color: Color(0xFFDC2626)),
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                        const SizedBox(width: 8),
+                                        OutlinedButton(
+                                          style: OutlinedButton.styleFrom(
+                                            minimumSize: const Size(34, 30),
+                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                                            foregroundColor: const Color(0xFFDC2626),
+                                            backgroundColor: const Color(0xFFFEF2F2),
+                                            side: const BorderSide(color: Color(0xFFFECACA)),
+                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                          ),
                                           onPressed: () async {
                                             final targetLabel = rule.isGroupRule
                                                 ? 'group alert "${rule.groupName ?? rule.symbol}"'
@@ -3340,14 +3198,71 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                                 );
                                             ref.invalidate(technicalAlertsProvider);
                                           },
+                                          child: const Icon(Icons.delete_outline, size: 17, color: Color(0xFFDC2626)),
                                         ),
                                       ],
                                     ),
                                     const SizedBox(height: 6),
-                                    Text(
-                                      rule.summaryDescription,
-                                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                                    // Row 2: TF + Condition Type (No-Fake removed)
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFE0E7FF),
+                                            borderRadius: BorderRadius.circular(5),
+                                          ),
+                                          child: Text(
+                                            tfText,
+                                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF3730A3)),
+                                          ),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFCCFBF1),
+                                            borderRadius: BorderRadius.circular(5),
+                                          ),
+                                          child: Text(
+                                            rule.type.displayName,
+                                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
+                                          ),
+                                        ),
+                                      ],
                                     ),
+                                    const SizedBox(height: 8),
+                                    // Condition rows: C-1, C-2...
+                                    ...List.generate(clauses.length, (cIdx) {
+                                      return Padding(
+                                        padding: EdgeInsets.only(bottom: cIdx < clauses.length - 1 ? 5 : 0),
+                                        child: Row(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFF1F5F9),
+                                                borderRadius: BorderRadius.circular(5),
+                                                border: Border.all(color: const Color(0xFFCBD5E1)),
+                                              ),
+                                              child: Text(
+                                                'C-${cIdx + 1}',
+                                                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 7),
+                                            Expanded(
+                                              child: Text(
+                                                clauses[cIdx],
+                                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    }),
                                     const SizedBox(height: 6),
                                     Wrap(
                                       spacing: 10,
@@ -3371,9 +3286,9 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                                   ? rule.groupArmedFlags.values.where((v) => v).length
                                                   : (rule.isArmedLocked ? 1 : 0);
                                               if (lockedCount == 0) {
-                                                return Text(
-                                                  'Armed & Ready (Reset < ${rule.rsiResetBelow.toStringAsFixed(0)})',
-                                                  style: const TextStyle(fontSize: 11, color: Color(0xFF0F766E), fontWeight: FontWeight.w600),
+                                                return const Text(
+                                                  'Armed & Ready',
+                                                  style: TextStyle(fontSize: 11, color: Color(0xFF0F766E), fontWeight: FontWeight.w600),
                                                 );
                                               }
                                               return InkWell(
@@ -3579,10 +3494,29 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                       children: [
                                         const SizedBox(height: 2),
                                         Text(log.message, style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155))),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          'Fired: ${_formatDateTime(log.triggeredAt)}',
-                                          style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                                        const SizedBox(height: 5),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFEEF2FF),
+                                            borderRadius: BorderRadius.circular(6),
+                                            border: Border.all(color: const Color(0xFFC7D2FE)),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(Icons.schedule_rounded, size: 12, color: Color(0xFF4F46E5)),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                'Fired: ${_formatDateTime(log.triggeredAt)}',
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: Color(0xFF4338CA),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -3782,7 +3716,7 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
                 subtitle: name,
                 exchange: ex,
                 quote: _quotes[sym],
-                showAlertButton: true,
+                showAlertButton: false,
               );
             },
           ),
