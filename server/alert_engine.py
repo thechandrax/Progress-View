@@ -577,17 +577,24 @@ def evaluate_target(
 
         if rule.get("use_price_down"):
             d1_bars = bars_by_tf.get("d1") or []
-            if len(d1_bars) < 2:
-                return {"matched": False, "next_armed_locked": prev_armed_locked}
-            prev_day = live_prev_close if (live_prev_close and live_prev_close > 0) else d1_bars[-2].close
-            curr_p = latest_price if (latest_price and latest_price > 0) else d1_bars[-1].close
+            prev_day = (
+                live_prev_close
+                if (live_prev_close and live_prev_close > 0)
+                else (d1_bars[-2].close if len(d1_bars) >= 2 else 0.0)
+            )
+            curr_p = (
+                latest_price
+                if (latest_price and latest_price > 0)
+                else (d1_bars[-1].close if d1_bars else 0.0)
+            )
             if prev_day <= 0 or curr_p <= 0:
                 return {"matched": False, "next_armed_locked": prev_armed_locked}
-            pct_down = ((prev_day - curr_p) / prev_day) * 100.0
-            min_down = float(rule.get("min_price_down_pct") or 0.0)
-            checks.append(pct_down >= min_down if min_down > 0 else curr_p < prev_day)
+            is_up_pct = bool(rule.get("price_down_is_up", False))
+            pct_diff = (((curr_p - prev_day) if is_up_pct else (prev_day - curr_p)) / prev_day) * 100.0
+            min_pct = float(rule.get("min_price_down_pct") or 0.0)
+            checks.append(pct_diff >= min_pct if min_pct > 0 else (curr_p > prev_day if is_up_pct else curr_p < prev_day))
             current_val = current_val if current_val is not None else curr_p
-            parts.append(f"at {curr_sym}{curr_p:.2f} Dn:{pct_down:.2f}%")
+            parts.append(f"at {curr_sym}{curr_p:.2f} {'Up' if is_up_pct else 'Dn'}:{pct_diff:.2f}%")
 
         if not checks:
             return {"matched": False, "next_armed_locked": prev_armed_locked}

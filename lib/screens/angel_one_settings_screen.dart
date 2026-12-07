@@ -5,6 +5,7 @@ import '../core/sync/central_server_client.dart';
 import '../core/sync/fcm_push_service.dart';
 import '../data/services/angel_one_service.dart';
 import '../providers/portfolio_providers.dart';
+import '../widgets/bold_toggle_switch.dart';
 import 'cloud_account_screen.dart';
 
 class AngelOneSettingsScreen extends ConsumerStatefulWidget {
@@ -292,37 +293,7 @@ class _AngelOneSettingsScreenState extends ConsumerState<AngelOneSettingsScreen>
   }
 
   Widget _buildToggleSwitch({required bool value, required ValueChanged<bool> onChanged}) {
-    return GestureDetector(
-      onTap: () => onChanged(!value),
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeInOut,
-        width: 44,
-        height: 24,
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          color: value ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1),
-        ),
-        child: AnimatedAlign(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeInOut,
-          alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-          child: Container(
-            width: 18,
-            height: 18,
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(color: Color(0x28000000), blurRadius: 2.5, offset: Offset(0, 1)),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+    return BoldToggleSwitch(value: value, onChanged: onChanged);
   }
 
   @override
@@ -777,14 +748,30 @@ class _AngelOneSettingsScreenState extends ConsumerState<AngelOneSettingsScreen>
 
           const SizedBox(height: 16),
 
-          SwitchListTile(
-            title: const Text('Enable Angel One SmartAPI Feed', style: TextStyle(fontWeight: FontWeight.bold)),
-            subtitle: const Text('Uses Angel One as primary live quote source'),
-            value: _isEnabled,
-            onChanged: (v) {
-              setState(() => _isEnabled = v);
-              _saveConfig();
-            },
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Enable Angel One SmartAPI Feed', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                      SizedBox(height: 2),
+                      Text('Uses Angel One as primary live quote source', style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B))),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                _buildToggleSwitch(
+                  value: _isEnabled,
+                  onChanged: (v) {
+                    setState(() => _isEnabled = v);
+                    _saveConfig();
+                  },
+                ),
+              ],
+            ),
           ),
 
           const Divider(),

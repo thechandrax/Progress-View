@@ -8,7 +8,7 @@ import '../../data/services/angel_one_service.dart';
 import '../../models/candle.dart';
 import '../../models/quote.dart';
 import '../../models/technical_alert.dart';
-import '../demo_trading/demo_trading_service.dart';
+import '../demo_trading/algo_trading_service.dart';
 import '../indicators/technical_indicators.dart';
 import '../sync/central_server_client.dart';
 
@@ -365,7 +365,7 @@ class TechnicalAlertService {
     merged.sort((a, b) => b.triggeredAt.compareTo(a.triggeredAt));
     await saveHistory(merged);
     unreadTriggerCount.value += fresh.length;
-    await DemoTradingService.instance.processTriggeredAlertLogs(fresh);
+    await AlgoTradingService.instance.processTriggeredAlertLogs(fresh);
     return fresh.length;
   }
 
@@ -950,13 +950,16 @@ class TechnicalAlertService {
         if (currP == null || currP <= 0 || prevDayClose == null || prevDayClose <= 0) {
           return _EvalTargetOutcome(matched: false, nextArmedLocked: prevArmedLocked);
         }
-        final pctDown = ((prevDayClose - currP) / prevDayClose) * 100.0;
+        final pctMove = rule.priceDownIsUp
+            ? ((currP - prevDayClose) / prevDayClose) * 100.0
+            : ((prevDayClose - currP) / prevDayClose) * 100.0;
         final ok = rule.minPriceDownPct <= 0
-            ? pctDown > 0.0
-            : pctDown >= rule.minPriceDownPct;
+            ? pctMove > 0.0
+            : pctMove >= rule.minPriceDownPct;
         activeChecks.add(ok);
         displayVal ??= currP;
-        detailParts.add('$currSym${currP.toStringAsFixed(2)} Dn:${pctDown.toStringAsFixed(2)}%');
+        final dirTag = rule.priceDownIsUp ? 'Up' : 'Dn';
+        detailParts.add('$currSym${currP.toStringAsFixed(2)} $dirTag:${pctMove.toStringAsFixed(2)}%');
       }
 
       if (activeChecks.isEmpty) {
@@ -1593,7 +1596,7 @@ class TechnicalAlertService {
           for (final e in liveQuotes.entries)
             if (e.value.ltp > 0) e.key.replaceAll('.NS', '').replaceAll('.BO', '').toUpperCase(): e.value.ltp,
         };
-        await DemoTradingService.instance.processTriggeredAlertLogs(
+        await AlgoTradingService.instance.processTriggeredAlertLogs(
           newLogs,
           priceBySymbol: execPrices,
         );
@@ -1806,7 +1809,7 @@ class TechnicalAlertService {
             history.insertAll(0, fresh);
             await saveHistory(history);
             unreadTriggerCount.value += fresh.length;
-            await DemoTradingService.instance.processTriggeredAlertLogs(fresh);
+            await AlgoTradingService.instance.processTriggeredAlertLogs(fresh);
             return fresh.length;
           }
         }

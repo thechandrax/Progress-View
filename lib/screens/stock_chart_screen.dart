@@ -16,6 +16,7 @@ import '../models/demo_trade.dart';
 import '../models/quote.dart';
 import '../models/technical_alert.dart';
 import '../providers/portfolio_providers.dart';
+import '../widgets/bold_toggle_switch.dart';
 import '../widgets/confirm_delete_dialog.dart';
 import '../widgets/interactive_candle_chart.dart';
 import '../widgets/tradingview_sheets.dart';
@@ -2411,16 +2412,12 @@ class _StockChartCardState extends ConsumerState<StockChartCard> {
                               color: _scalperMode ? const Color(0xFF089981) : iconCol,
                             ),
                           ),
-                          SizedBox(
-                            height: 28,
-                            child: Transform.scale(
-                              scale: 0.72,
-                              child: Switch(
-                                value: _scalperMode,
-                                activeThumbColor: const Color(0xFF089981),
-                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                onChanged: (v) => setState(() => _scalperMode = v),
-                              ),
+                          const SizedBox(width: 4),
+                          Transform.scale(
+                            scale: 0.78,
+                            child: BoldToggleSwitch(
+                              value: _scalperMode,
+                              onChanged: (v) => setState(() => _scalperMode = v),
                             ),
                           ),
                         ],

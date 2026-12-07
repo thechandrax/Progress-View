@@ -44,6 +44,15 @@ class ProgressPlusApp extends StatelessWidget {
         fontFamilyFallback: fontFallbacks,
         textTheme: balancedLightTextTheme,
         scaffoldBackgroundColor: const Color(0xFFF8FAFC), // Crisp Soft Off-White
+        switchTheme: SwitchThemeData(
+          thumbColor: WidgetStateProperty.all(Colors.white),
+          trackColor: WidgetStateProperty.resolveWith((states) {
+            return states.contains(WidgetState.selected)
+                ? tealPrimary
+                : const Color(0xFFCBD5E1);
+          }),
+          trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+        ),
         colorScheme: const ColorScheme.light(
           primary: tealPrimary,
           onPrimary: Colors.white,

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:stock_tracker/app.dart';
+import 'package:stock_tracker/core/demo_trading/algo_trading_service.dart';
 import 'package:stock_tracker/core/demo_trading/demo_trading_service.dart';
 import 'package:stock_tracker/core/indicators/technical_indicators.dart';
 import 'package:stock_tracker/core/journal/trade_journal_service.dart';
@@ -1274,17 +1275,35 @@ void main() {
     expect(find.text('Include EMA #1'), findsOneWidget);
     expect(find.text('Include EMA #2'), findsOneWidget);
     expect(find.text('Include Stock Price (Optional)'), findsNothing);
+    expect(find.text('Day Up Down Percent'), findsOneWidget);
+    expect(find.text('Reset <'), findsNothing);
     expect(find.textContaining('Multi-Timeframe'), findsNothing);
     expect(find.textContaining('Preset:'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Reset'),
+      250,
+      scrollable: sheetScrollable,
+    );
+    await tester.pump();
+    expect(find.text('Reset'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('EMA Cross'),
+      -250,
+      scrollable: sheetScrollable,
+    );
+    await tester.pump();
 
-    // Switch to EMA Cross -> Fast EMA, Slow EMA, 50 EMA / 100 EMA checkboxes default OFF
+    // Switch to EMA Cross -> Price [Above/Below] [50/100] EMA [Checkbox] layout
     await tester.tap(find.text('EMA Cross'));
     await tester.pump();
     expect(find.text('Fast EMA'), findsOneWidget);
     expect(find.text('Slow EMA'), findsOneWidget);
     expect(find.text('Fast EMA (e.g. 9)'), findsNothing);
-    expect(find.text('Price Above 50 EMA'), findsOneWidget);
-    expect(find.text('Price Above 100 EMA'), findsOneWidget);
+    expect(find.text('Price'), findsNWidgets(2));
+    expect(find.text('Above'), findsNWidgets(2));
+    expect(find.widgetWithText(TextField, '50'), findsNWidgets(2));
+    expect(find.widgetWithText(TextField, '100'), findsOneWidget);
+    expect(find.text('EMA'), findsNWidgets(2));
   });
 
   testWidgets('CentralServerClient persists settings and AngelOneSettingsScreen renders Central Server card', (WidgetTester tester) async {
@@ -1525,15 +1544,19 @@ void main() {
     expect(find.text('What Saves Automatically in Supabase Cloud'), findsOneWidget);
   });
 
-  testWidgets('Demo Trading Algo auto-buy/sell cycle & Average toggle (default OFF) work cleanly', (WidgetTester tester) async {
+  testWidgets('Algo Trading is isolated from Demo Trading, supports Target/SL auto-sell & two top slide buttons', (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final demo = DemoTradingService.instance;
+    final algo = AlgoTradingService.instance;
     await demo.resetDemoAccount();
+    await algo.resetAlgoAccount();
     await demo.setAverageSameStock(false);
-    await demo.setAlgoAutoTradeEnabled(true);
+    await algo.setAverageSameStock(false);
+    await algo.setAlgoAutoTradeEnabled(true);
     expect(demo.averageSameStock, isFalse);
+    expect(algo.averageSameStock, isFalse);
 
-    await demo.upsertAlgoRule(
+    await algo.upsertAlgoRule(
       DemoAlgoRule(
         id: 'algo_rel_1',
         symbol: 'RELIANCE',
@@ -1542,12 +1565,14 @@ void main() {
         buyAlertLabel: 'RELIANCE RSI < 30',
         sellAlertId: 'sell_rule_1',
         sellAlertLabel: 'RELIANCE RSI > 70',
+        targetProfitPct: 5.0,
+        stopLossPct: 2.0,
         createdAt: DateTime(2026, 12, 7, 10, 0),
       ),
     );
 
-    // 1. Buy triggers #1 & #2 with Average OFF -> creates 2 SEPARATE positions!
-    await demo.processTriggeredAlertLogs([
+    // 1. Algo Buy triggers #1 & #2 with Average OFF -> creates 2 SEPARATE Algo positions, Demo stays untouched!
+    await algo.processTriggeredAlertLogs([
       AlertTriggerLog(
         id: 'log_b1',
         alertId: 'buy_rule_1',
@@ -1569,12 +1594,19 @@ void main() {
         triggeredAt: DateTime(2026, 12, 7, 10, 5),
       ),
     ]);
-    expect(demo.openPositions.length, 2);
-    expect(demo.openPositions[0].entryPrice, 1250.0);
-    expect(demo.openPositions[1].entryPrice, 1300.0);
+    expect(algo.openPositions.length, 2);
+    expect(demo.openPositions, isEmpty);
+    expect(demo.availableCash, DemoTradingService.kDefaultCapital);
 
-    // 2. Sell triggers -> closes both open positions & books P&L cleanly
-    await demo.processTriggeredAlertLogs([
+    // 2. Profit Target +5% hit on 1250 entry when price reaches 1320 (+5.6%), while 1300 entry is +1.5%
+    await algo.updatePrices({'RELIANCE': 1320.0});
+    expect(algo.openPositions.length, 1);
+    expect(algo.openPositions.first.entryPrice, 1300.0);
+    expect(algo.closedTrades.length, 1);
+    expect(algo.closedTrades.first.algoNote, contains('TP'));
+
+    // 3. Sell alert triggers -> closes remaining open Algo position & books P&L cleanly
+    await algo.processTriggeredAlertLogs([
       AlertTriggerLog(
         id: 'log_s1',
         alertId: 'sell_rule_1',
@@ -1586,13 +1618,12 @@ void main() {
         triggeredAt: DateTime(2026, 12, 7, 10, 10),
       ),
     ]);
-    expect(demo.openPositions, isEmpty);
-    expect(demo.closedTrades.length, 2);
+    expect(algo.openPositions, isEmpty);
+    expect(algo.closedTrades.length, 2);
 
-    // 3. Buy triggers again after Sell -> re-enters cleanly!
-    // Enable Average ON -> two buys merge into 1 averaged position!
-    await demo.setAverageSameStock(true);
-    await demo.processTriggeredAlertLogs([
+    // 4. Enable Algo Average ON -> two buys merge into 1 averaged Algo position
+    await algo.setAverageSameStock(true);
+    await algo.processTriggeredAlertLogs([
       AlertTriggerLog(
         id: 'log_b3',
         alertId: 'buy_rule_1',
@@ -1614,27 +1645,52 @@ void main() {
         triggeredAt: DateTime(2026, 12, 7, 10, 20),
       ),
     ]);
-    expect(demo.openPositions.length, 1);
-    expect(demo.openPositions.first.qty, 20);
-    expect(demo.openPositions.first.entryPrice, 1350.0);
+    expect(algo.openPositions.length, 1);
+    expect(algo.openPositions.first.qty, 20);
+    expect(algo.openPositions.first.entryPrice, 1350.0);
 
-    // UI smoke check on DemoTradingScreen 4 tabs (Trade F&O | Positions | Algo | Analytics)
+    // 5. UI check: Top title "Trading" + slide buttons "Demo Trading" & "Algo Trading"
     await tester.pumpWidget(
       const ProviderScope(
         child: MaterialApp(home: DemoTradingScreen()),
       ),
     );
     await tester.pump();
+    expect(find.text('Trading'), findsOneWidget);
     expect(find.text('Demo Trading'), findsOneWidget);
-    expect(find.text('Positions (1)'), findsOneWidget);
-    expect(find.text('Algo (1)'), findsOneWidget);
-    await tester.tap(find.text('Algo (1)'));
+    expect(find.text('Algo Trading'), findsOneWidget);
+    expect(find.text('Positions (0)'), findsOneWidget); // Demo has 0 positions!
+    await tester.tap(find.text('Algo Trading'));
     await tester.pumpAndSettle();
-    expect(find.text('Algo Auto-Trade (Alert -> Buy / Sell)'), findsOneWidget);
+    expect(find.text('Watchlist (1)'), findsOneWidget);
+    expect(find.text('Positions (1)'), findsOneWidget); // Algo has 1 averaged position!
+    expect(find.text('Fully Auto Algo Trading'), findsOneWidget);
     expect(find.text('RELIANCE (10 Qty)'), findsOneWidget);
 
-    await demo.deleteAlgoRule('algo_rel_1');
+    await algo.deleteAlgoRule('algo_rel_1');
+    await algo.resetAlgoAccount();
+    await algo.setAverageSameStock(false);
     await demo.resetDemoAccount();
-    await demo.setAverageSameStock(false);
+  });
+
+  test('TechnicalAlertRule priceDownIsUp serializes & updates Day Up summary cleanly', () {
+    final upRule = TechnicalAlertRule(
+      id: 'up_1',
+      symbol: 'INFY',
+      type: TechnicalAlertType.combo,
+      condition: AlertCondition.greaterThan,
+      targetValue: 0.0,
+      useRsiCondition: false,
+      useEmaCondition: false,
+      usePriceDownCondition: true,
+      priceDownIsUp: true,
+      minPriceDownPct: 2.5,
+      createdAt: DateTime(2026, 12, 7, 12, 0),
+    );
+    final decoded = TechnicalAlertRule.fromMap(upRule.toMap());
+    expect(decoded.usePriceDownCondition, isTrue);
+    expect(decoded.priceDownIsUp, isTrue);
+    expect(decoded.minPriceDownPct, 2.5);
+    expect(decoded.summaryDescription, contains('Day Up >= 2.5%'));
   });
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/demo_trading/algo_trading_service.dart';
 import '../core/demo_trading/demo_trading_service.dart';
 import '../core/demo_trading/option_chain_engine.dart';
 import '../core/formatters/inr_formatter.dart';
@@ -11,6 +12,7 @@ import '../data/price_service.dart';
 import '../models/demo_trade.dart';
 import '../models/technical_alert.dart';
 import '../providers/portfolio_providers.dart';
+import '../widgets/bold_toggle_switch.dart';
 import '../widgets/stock_logo_avatar.dart';
 import 'alerts_screen.dart';
 import 'screener_screen.dart';
@@ -24,11 +26,18 @@ class DemoTradingScreen extends ConsumerStatefulWidget {
   ConsumerState<DemoTradingScreen> createState() => _DemoTradingScreenState();
 }
 
+enum TradingWorkspaceMode { demo, algo }
+
 class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
+    with TickerProviderStateMixin {
+  late TabController _demoTabController;
+  late TabController _algoTabController;
+  TradingWorkspaceMode _mode = TradingWorkspaceMode.demo;
   final DemoTradingService _service = DemoTradingService.instance;
+  final AlgoTradingService _algoService = AlgoTradingService.instance;
   Timer? _livePriceTimer;
+
+  bool get _isAlgoMode => _mode == TradingWorkspaceMode.algo;
 
   // Search & Watchlist
   final TextEditingController _searchCtrl = TextEditingController();
@@ -62,11 +71,16 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _demoTabController = TabController(length: 3, vsync: this);
+    _algoTabController = TabController(length: 3, vsync: this);
     _service.ensureLoaded().then((_) {
       if (mounted) setState(() {});
     });
+    _algoService.ensureLoaded().then((_) {
+      if (mounted) setState(() {});
+    });
     _service.addListener(_onServiceUpdate);
+    _algoService.addListener(_onServiceUpdate);
 
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       _startLivePricePolling();
@@ -75,10 +89,12 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
 
   @override
   void dispose() {
-    _tabController.dispose();
+    _demoTabController.dispose();
+    _algoTabController.dispose();
     _searchCtrl.dispose();
     _livePriceTimer?.cancel();
     _service.removeListener(_onServiceUpdate);
+    _algoService.removeListener(_onServiceUpdate);
     super.dispose();
   }
 
@@ -100,12 +116,18 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
     try {
       final priceService = ref.read(priceServiceProvider);
 
-      // 1. Fetch live quotes for open stock positions
-      final openSymbols = _service.openPositions
-          .where((p) => p.assetClass == DemoAssetClass.stock)
-          .map((p) => '${p.symbol}.NS')
-          .toSet()
-          .toList();
+      // 1. Fetch live quotes for open Demo & Algo positions + Algo watchlist rules
+      final openSymbols = {
+        ..._service.openPositions
+            .where((p) => p.assetClass == DemoAssetClass.stock)
+            .map((p) => '${p.symbol}.NS'),
+        ..._algoService.openPositions
+            .where((p) => p.assetClass == DemoAssetClass.stock)
+            .map((p) => '${p.symbol}.NS'),
+        ..._algoService.algoRules
+            .where((r) => r.enabled && r.exchange == 'NSE')
+            .map((r) => '${r.symbol}.NS'),
+      };
 
       // Top F&O Stocks and Major Indices for real-time polling
       final popularSymbols = ['RELIANCE.NS', 'HDFCBANK.NS', 'TCS.NS', 'INFY.NS', 'ICICIBANK.NS', 'ADANIGREEN.NS', 'ADANIENSOL.NS'];
@@ -163,6 +185,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
       }
 
       _service.updatePrices(priceMap);
+      await _algoService.updatePrices(priceMap);
       if (mounted) setState(() {});
     } catch (_) {}
   }
@@ -289,7 +312,52 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
     });
   }
 
+  Future<void> _showEditCapitalDialog({required bool isAlgo}) async {
+    final currentCap = isAlgo ? _algoService.initialCapital : _service.initialCapital;
+    final ctrl = TextEditingController(text: currentCap.toStringAsFixed(0));
+    final saved = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Text(
+          isAlgo ? 'Set Algo Virtual Capital' : 'Set Demo Virtual Capital',
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+        ),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: 'Virtual Capital (₹)',
+            prefixText: '₹ ',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0D9488)),
+            onPressed: () {
+              final val = double.tryParse(ctrl.text.trim());
+              if (val != null && val >= 1000) Navigator.pop(ctx, val);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (saved != null) {
+      if (isAlgo) {
+        await _algoService.setInitialCapital(saved);
+      } else {
+        await _service.setInitialCapital(saved);
+      }
+    }
+  }
+
   void _showResetConfirmation() {
+    final isAlgo = _isAlgoMode;
+    final label = isAlgo ? 'Algo Account' : 'Demo Account';
+    final cap = isAlgo ? _algoService.initialCapital : _service.initialCapital;
     showDialog(
       context: context,
       builder: (ctx) => Dialog(
@@ -305,9 +373,9 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                 children: [
                   const Icon(Icons.restart_alt_rounded, color: Colors.white, size: 22),
                   const SizedBox(width: 8),
-                  const Text(
-                    'Reset Demo Account?',
-                    style: TextStyle(
+                  Text(
+                    'Reset $label?',
+                    style: const TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 16.5,
                       color: Colors.white,
@@ -327,9 +395,9 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'This will reset your Virtual Capital back to ₹10,00,000.00 and clear all open positions and trade history.',
-                    style: TextStyle(fontSize: 14, color: Color(0xFF334155), height: 1.4),
+                  Text(
+                    'This will reset your ${isAlgo ? 'Algo' : 'Demo'} Virtual Capital back to ${formatInr(cap)} and clear open positions and trade history for ${isAlgo ? 'Algo Trading' : 'Demo Trading'} only.',
+                    style: const TextStyle(fontSize: 14, color: Color(0xFF334155), height: 1.4),
                   ),
                   const SizedBox(height: 18),
                   Row(
@@ -347,13 +415,17 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                         ),
                         icon: const Icon(Icons.refresh_rounded, size: 18),
                         onPressed: () async {
-                          await _service.resetDemoAccount();
+                          if (isAlgo) {
+                            await _algoService.resetAlgoAccount();
+                          } else {
+                            await _service.resetDemoAccount();
+                          }
                           if (mounted) {
                             Navigator.pop(ctx);
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Demo capital reset to ₹10,00,000.00!'),
-                                backgroundColor: Color(0xFF10B981),
+                              SnackBar(
+                                content: Text('$label capital reset to ${formatInr(cap)}!'),
+                                backgroundColor: const Color(0xFF10B981),
                               ),
                             );
                           }
@@ -371,7 +443,8 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
     );
   }
 
-  void _showSquareOffAllConfirmation() {
+  void _showSquareOffAllConfirmation({required bool isAlgo}) {
+    final openLen = isAlgo ? _algoService.openPositions.length : _service.openPositions.length;
     showDialog(
       context: context,
       builder: (ctx) => Dialog(
@@ -410,7 +483,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Close all ${_service.openPositions.length} active positions at current market prices and realize P&L into available capital?',
+                    'Close all $openLen active ${isAlgo ? 'Algo' : 'Demo'} positions at current market prices and realize P&L into available capital?',
                     style: const TextStyle(fontSize: 14, color: Color(0xFF334155), height: 1.4),
                   ),
                   const SizedBox(height: 18),
@@ -428,7 +501,9 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                         ),
                         onPressed: () async {
-                          final count = await _service.squareOffAllPositions();
+                          final count = isAlgo
+                              ? await _algoService.squareOffAllPositions()
+                              : await _service.squareOffAllPositions();
                           if (mounted) {
                             Navigator.pop(ctx);
                             ScaffoldMessenger.of(context).showSnackBar(
@@ -1110,7 +1185,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                                         ),
                                       );
                                       // Jump to Positions tab
-                                      _tabController.animateTo(1);
+                                      _demoTabController.animateTo(1);
                                     }
                                   } catch (e) {
                                     ScaffoldMessenger.of(context).showSnackBar(
@@ -1138,7 +1213,8 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
 
   @override
   Widget build(BuildContext context) {
-    final summary = _service.getSummary();
+    final isAlgo = _isAlgoMode;
+    final summary = isAlgo ? _algoService.getSummary() : _service.getSummary();
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -1156,11 +1232,11 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  'Demo Trading',
+                  'Trading',
                   maxLines: 1,
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
-                    fontSize: 17.5,
+                    fontSize: 18,
                     letterSpacing: -0.3,
                   ),
                 ),
@@ -1216,49 +1292,131 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
             icon: const Icon(Icons.restart_alt_rounded, size: 20, color: Color(0xFFEF4444)),
-            tooltip: 'Reset Demo Account',
+            tooltip: isAlgo ? 'Reset Algo Account' : 'Reset Demo Account',
             onPressed: _showResetConfirmation,
           ),
         ],
-        bottom: TabBar(
-          controller: _tabController,
-          indicatorColor: const Color(0xFF0D9488),
-          indicatorWeight: 3,
-          labelColor: const Color(0xFF0D9488),
-          unselectedLabelColor: const Color(0xFF64748B),
-          labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
-          tabs: [
-            const Tab(text: 'Trade F&O'),
-            Tab(text: 'Positions (${_service.openPositions.length})'),
-            Tab(text: 'Algo (${_service.algoRules.length})'),
-            const Tab(text: 'Analytics'),
-          ],
-        ),
       ),
       body: Column(
         children: [
-          // Hero Summary Card
-          _buildHeroCapitalCard(summary),
-
-          // Main Tab Content
-          Expanded(
-            child: TabBarView(
-              controller: _tabController,
-              children: [
-                _buildWatchlistAndTradeTab(),
-                _buildOpenPositionsTab(summary),
-                _buildAlgoTradingTab(),
-                _buildAnalyticsTab(summary),
-              ],
+          // Top Mode Switcher Bar: Demo Trading | Algo Trading (100% Independent)
+          Container(
+            color: Colors.white,
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+            child: Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: () => setState(() => _mode = TradingWorkspaceMode.demo),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        decoration: BoxDecoration(
+                          color: !isAlgo ? const Color(0xFF0D9488) : Colors.transparent,
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: Text(
+                          'Demo Trading',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.bold,
+                            color: !isAlgo ? Colors.white : const Color(0xFF475569),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: () => setState(() => _mode = TradingWorkspaceMode.algo),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        decoration: BoxDecoration(
+                          color: isAlgo ? const Color(0xFF0D9488) : Colors.transparent,
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: Text(
+                          'Algo Trading',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.bold,
+                            color: isAlgo ? Colors.white : const Color(0xFF475569),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
+          ),
+
+          // Sub-Tabs belonging strictly to the selected Mode
+          Container(
+            color: Colors.white,
+            child: TabBar(
+              controller: isAlgo ? _algoTabController : _demoTabController,
+              indicatorColor: const Color(0xFF0D9488),
+              indicatorWeight: 3,
+              labelColor: const Color(0xFF0D9488),
+              unselectedLabelColor: const Color(0xFF64748B),
+              labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+              labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+              tabs: isAlgo
+                  ? [
+                      Tab(text: 'Watchlist (${_algoService.algoRules.length})'),
+                      Tab(text: 'Positions (${_algoService.openPositions.length})'),
+                      const Tab(text: 'Analytics'),
+                    ]
+                  : [
+                      const Tab(text: 'Trade F&O'),
+                      Tab(text: 'Positions (${_service.openPositions.length})'),
+                      const Tab(text: 'Analytics'),
+                    ],
+            ),
+          ),
+
+          // Hero Summary Card (Independent Virtual Money for Demo vs Algo)
+          _buildHeroCapitalCard(summary, isAlgo: isAlgo),
+
+          // Active Mode Tab Content
+          Expanded(
+            child: isAlgo
+                ? TabBarView(
+                    controller: _algoTabController,
+                    children: [
+                      _buildAlgoTradingTab(),
+                      _buildOpenPositionsTab(summary, isAlgo: true),
+                      _buildAnalyticsTab(summary, isAlgo: true),
+                    ],
+                  )
+                : TabBarView(
+                    controller: _demoTabController,
+                    children: [
+                      _buildWatchlistAndTradeTab(),
+                      _buildOpenPositionsTab(summary, isAlgo: false),
+                      _buildAnalyticsTab(summary, isAlgo: false),
+                    ],
+                  ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildHeroCapitalCard(DemoTradingSummary summary) {
+  Widget _buildHeroCapitalCard(DemoTradingSummary summary, {required bool isAlgo}) {
     final isProfit = summary.totalUnrealizedPnl >= 0;
 
     return Container(
@@ -1281,7 +1439,19 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Virtual Portfolio Value', style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+                  Row(
+                    children: [
+                      Text(
+                        isAlgo ? 'Algo Virtual Portfolio' : 'Demo Virtual Portfolio',
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+                      ),
+                      const SizedBox(width: 6),
+                      InkWell(
+                        onTap: () => _showEditCapitalDialog(isAlgo: isAlgo),
+                        child: const Icon(Icons.edit_outlined, size: 14, color: Color(0xFF0D9488)),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 2),
                   Text(
                     formatInr(summary.portfolioValue),
@@ -1846,8 +2016,12 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
     );
   }
 
-  Widget _buildAverageToggleCard() {
-    final avgOn = _service.averageSameStock;
+  Widget _buildAverageToggleCard({required bool isAlgo}) {
+    final avgOn = isAlgo ? _algoService.averageSameStock : _service.averageSameStock;
+    Future<void> setAvg(bool v) => isAlgo
+        ? _algoService.setAverageSameStock(v)
+        : _service.setAverageSameStock(v);
+
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1861,11 +2035,11 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
           Checkbox(
             value: avgOn,
             activeColor: const Color(0xFF0D9488),
-            onChanged: (v) => _service.setAverageSameStock(v ?? false),
+            onChanged: (v) => setAvg(v ?? false),
           ),
           Expanded(
             child: InkWell(
-              onTap: () => _service.setAverageSameStock(!avgOn),
+              onTap: () => setAvg(!avgOn),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1891,14 +2065,14 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
     );
   }
 
-  Widget _buildOpenPositionsTab(DemoTradingSummary summary) {
-    final positions = _service.openPositions;
+  Widget _buildOpenPositionsTab(DemoTradingSummary summary, {required bool isAlgo}) {
+    final positions = isAlgo ? _algoService.openPositions : _service.openPositions;
 
     if (positions.isEmpty) {
       return ListView(
         padding: const EdgeInsets.all(14),
         children: [
-          _buildAverageToggleCard(),
+          _buildAverageToggleCard(isAlgo: isAlgo),
           const SizedBox(height: 36),
           Center(
             child: Column(
@@ -1925,38 +2099,36 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                   ],
                 ),
                 const SizedBox(height: 16),
-                const Text(
-                  'No Open Demo Positions',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF334155)),
+                Text(
+                  isAlgo ? 'No Open Algo Positions' : 'No Open Demo Positions',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF334155)),
                 ),
                 const SizedBox(height: 6),
-                const Text(
-                  'Trade manually or configure Algo Auto-Buy in the Algo tab!',
+                Text(
+                  isAlgo
+                      ? 'Add stocks & Alert / Target / Stop Loss rules in the Watchlist tab for fully automatic trading!'
+                      : 'Explore stocks, F&O strikes & indices in Trade F&O!',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                 ),
                 const SizedBox(height: 18),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF0D9488),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
-                      icon: const Icon(Icons.add_shopping_cart, size: 17),
-                      onPressed: () => _tabController.animateTo(0),
-                      label: const Text('Explore Trade Market', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
-                    ),
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
-                      icon: const Icon(Icons.auto_mode_rounded, size: 17, color: Color(0xFF0D9488)),
-                      onPressed: () => _tabController.animateTo(2),
-                      label: const Text('Setup Algo', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
-                    ),
-                  ],
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF0D9488),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  icon: Icon(isAlgo ? Icons.auto_mode_rounded : Icons.add_shopping_cart, size: 17),
+                  onPressed: () {
+                    if (isAlgo) {
+                      _algoTabController.animateTo(0);
+                    } else {
+                      _demoTabController.animateTo(0);
+                    }
+                  },
+                  label: Text(
+                    isAlgo ? 'Open Algo Watchlist' : 'Explore Trade Market',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                  ),
                 ),
               ],
             ),
@@ -1968,7 +2140,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        _buildAverageToggleCard(),
+        _buildAverageToggleCard(isAlgo: isAlgo),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -1979,7 +2151,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
             TextButton.icon(
               style: TextButton.styleFrom(foregroundColor: const Color(0xFFDC2626)),
               icon: const Icon(Icons.close_fullscreen_rounded, size: 15),
-              onPressed: _showSquareOffAllConfirmation,
+              onPressed: () => _showSquareOffAllConfirmation(isAlgo: isAlgo),
               label: const Text('Square Off All', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
             ),
           ],
@@ -2099,7 +2271,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                         ),
-                        onPressed: () => _confirmSquareOffPosition(trade),
+                        onPressed: () => _confirmSquareOffPosition(trade, isAlgo: isAlgo),
                         child: const Text('Exit', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                       ),
                     ],
@@ -2114,7 +2286,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
   }
 
   Widget _buildAlgoTradingTab() {
-    final rules = _service.algoRules;
+    final rules = _algoService.algoRules;
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
@@ -2127,32 +2299,42 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
           ),
           child: Column(
             children: [
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                activeThumbColor: const Color(0xFF0D9488),
-                title: const Text(
-                  'Algo Auto-Trade (Alert -> Buy / Sell)',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
-                ),
-                subtitle: const Text(
-                  'Automatically executes Demo Buy or Sell when your linked Alert fires, and cycles cleanly on next trigger.',
-                  style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                ),
-                value: _service.algoAutoTradeEnabled,
-                onChanged: (v) => _service.setAlgoAutoTradeEnabled(v),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Fully Auto Algo Trading',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'Auto-Buys on Buy Alert trigger and Auto-Sells when Sell Alert, Target %, or Stop Loss % hits — separate from Demo Trading.',
+                          style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  BoldToggleSwitch(
+                    value: _algoService.algoAutoTradeEnabled,
+                    onChanged: (v) => _algoService.setAlgoAutoTradeEnabled(v),
+                  ),
+                ],
               ),
               const Divider(height: 12),
               Row(
                 children: [
                   Checkbox(
-                    value: _service.averageSameStock,
+                    value: _algoService.averageSameStock,
                     activeColor: const Color(0xFF0D9488),
-                    onChanged: (v) => _service.setAverageSameStock(v ?? false),
+                    onChanged: (v) => _algoService.setAverageSameStock(v ?? false),
                   ),
                   Expanded(
                     child: InkWell(
-                      onTap: () => _service.setAverageSameStock(!_service.averageSameStock),
+                      onTap: () => _algoService.setAverageSameStock(!_algoService.averageSameStock),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -2161,7 +2343,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF0F172A)),
                           ),
                           Text(
-                            _service.averageSameStock
+                            _algoService.averageSameStock
                                 ? 'Ticked: Combines repeat buys into one averaged position.'
                                 : 'Unticked (Default): Keeps each buy separate without averaging.',
                             style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
@@ -2184,7 +2366,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                   ),
                   icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
                   label: const Text(
-                    'Add Algo Stock Rule',
+                    'Add Stock to Algo Watchlist',
                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                   ),
                   onPressed: () => _showAddOrEditAlgoRuleSheet(),
@@ -2207,12 +2389,12 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                 Icon(Icons.auto_mode_rounded, size: 34, color: Color(0xFF0D9488)),
                 SizedBox(height: 8),
                 Text(
-                  'No Algo Rules Configured',
+                  'No Algo Watchlist Stocks Yet',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
                 ),
                 SizedBox(height: 4),
                 Text(
-                  'Add a stock and link Buy & Sell Alerts above. Whenever the Buy Alert triggers, Demo Trading buys automatically; when the Sell Alert triggers, it sells cleanly and waits for the next Buy signal.',
+                  'Add a stock with a Buy Alert & Sell Condition (Sell Alert, Profit Target %, or Stop Loss %). Algo automatically buys & sells using Algo Virtual Capital.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                 ),
@@ -2221,6 +2403,18 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
           )
         else
           ...rules.map((r) {
+            final sellParts = <String>[];
+            if (r.sellAlertId != null && r.sellAlertLabel != 'None') {
+              sellParts.add(r.sellAlertLabel);
+            }
+            if (r.targetProfitPct != null && r.targetProfitPct! > 0) {
+              sellParts.add('Target +${r.targetProfitPct!.toStringAsFixed(1)}%');
+            }
+            if (r.stopLossPct != null && r.stopLossPct! > 0) {
+              sellParts.add('SL -${r.stopLossPct!.toStringAsFixed(1)}%');
+            }
+            final sellText = sellParts.isEmpty ? 'Manual Exit' : sellParts.join(' • ');
+
             return Card(
               margin: const EdgeInsets.only(bottom: 10),
               color: Colors.white,
@@ -2253,10 +2447,9 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                             ],
                           ),
                         ),
-                        Switch(
+                        BoldToggleSwitch(
                           value: r.enabled,
-                          activeThumbColor: const Color(0xFF0D9488),
-                          onChanged: (v) => _service.toggleAlgoRule(r.id, v),
+                          onChanged: (v) => _algoService.toggleAlgoRule(r.id, v),
                         ),
                       ],
                     ),
@@ -2302,8 +2495,8 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            r.sellAlertLabel,
-                            maxLines: 1,
+                            sellText,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
                           ),
@@ -2341,7 +2534,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                             side: const BorderSide(color: Color(0xFFFECACA)),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           ),
-                          onPressed: () => _service.deleteAlgoRule(r.id),
+                          onPressed: () => _algoService.deleteAlgoRule(r.id),
                           child: const Icon(Icons.delete_outline, size: 18, color: Color(0xFFDC2626)),
                         ),
                       ],
@@ -2361,6 +2554,12 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
 
     final symCtrl = TextEditingController(text: existing?.symbol ?? '');
     final qtyCtrl = TextEditingController(text: '${existing?.qty ?? 10}');
+    final tpCtrl = TextEditingController(
+      text: existing?.targetProfitPct != null ? existing!.targetProfitPct!.toStringAsFixed(1) : '',
+    );
+    final slCtrl = TextEditingController(
+      text: existing?.stopLossPct != null ? existing!.stopLossPct!.toStringAsFixed(1) : '',
+    );
     String? buyAlertId = existing?.buyAlertId;
     String? sellAlertId = existing?.sellAlertId;
 
@@ -2514,6 +2713,34 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                       ],
                       onChanged: (v) => setModalState(() => sellAlertId = v),
                     ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: tpCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: InputDecoration(
+                              labelText: 'Profit Target %',
+                              hintText: 'e.g. 5',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: slCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: InputDecoration(
+                              labelText: 'Stop Loss %',
+                              hintText: 'e.g. 2',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 16),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
@@ -2536,9 +2763,16 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                           );
                           return;
                         }
-                        if (buyAlertId == null && sellAlertId == null) {
+                        final tpVal = double.tryParse(tpCtrl.text.trim());
+                        final slVal = double.tryParse(slCtrl.text.trim());
+                        final hasSellCondition = sellAlertId != null ||
+                            (tpVal != null && tpVal > 0) ||
+                            (slVal != null && slVal > 0);
+                        if (buyAlertId == null && !hasSellCondition) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Select at least a Buy Alert or Sell Alert trigger.')),
+                            const SnackBar(
+                              content: Text('Select a Buy Alert or Sell condition (Sell Alert, Target %, or Stop Loss %).'),
+                            ),
                           );
                           return;
                         }
@@ -2553,6 +2787,8 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                           buyAlertLabel: buyRule != null ? alertLabel(buyRule) : 'None',
                           sellAlertId: sellAlertId,
                           sellAlertLabel: sellRule != null ? alertLabel(sellRule) : 'None',
+                          targetProfitPct: (tpVal != null && tpVal > 0) ? tpVal : null,
+                          stopLossPct: (slVal != null && slVal > 0) ? slVal : null,
                           enabled: existing?.enabled ?? true,
                           totalBuys: existing?.totalBuys ?? 0,
                           totalSells: existing?.totalSells ?? 0,
@@ -2560,7 +2796,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                           lastActionAt: existing?.lastActionAt,
                           createdAt: existing?.createdAt ?? DateTime.now(),
                         );
-                        await _service.upsertAlgoRule(rule);
+                        await _algoService.upsertAlgoRule(rule);
                         if (ctx.mounted) Navigator.pop(ctx);
                       },
                     ),
@@ -2574,12 +2810,16 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
     );
   }
 
-  Widget _buildAnalyticsTab(DemoTradingSummary summary) {
+  Widget _buildAnalyticsTab(DemoTradingSummary summary, {required bool isAlgo}) {
+    final closedTrades = isAlgo ? _algoService.closedTrades : _service.closedTrades;
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
         // Performance Stats
-        const Text('Trading Performance Metrics', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+        Text(
+          isAlgo ? 'Algo Performance Metrics' : 'Demo Performance Metrics',
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+        ),
         const SizedBox(height: 10),
 
         Row(
@@ -2606,10 +2846,10 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
         const SizedBox(height: 16),
 
         // Closed Trades History
-        Text('Closed Trades History (${_service.closedTrades.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+        Text('Closed Trades History (${closedTrades.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
         const SizedBox(height: 8),
 
-        if (_service.closedTrades.isEmpty)
+        if (closedTrades.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 30),
             child: Center(
@@ -2620,7 +2860,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
             ),
           )
         else
-          ..._service.closedTrades.map((c) {
+          ...closedTrades.map((c) {
             final isProfit = c.realizedPnl >= 0;
             return Card(
               margin: const EdgeInsets.symmetric(vertical: 4),
@@ -2633,7 +2873,10 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
               child: ListTile(
                 dense: true,
                 title: Text(c.displayName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
-                subtitle: Text('Entry: ₹${c.entryPrice.toStringAsFixed(2)} • Exit: ₹${(c.exitPrice ?? c.currentLtp).toStringAsFixed(2)} • Qty: ${c.qty}', style: const TextStyle(fontSize: 11)),
+                subtitle: Text(
+                  'Entry: ₹${c.entryPrice.toStringAsFixed(2)} • Exit: ₹${(c.exitPrice ?? c.currentLtp).toStringAsFixed(2)} • Qty: ${c.qty}${c.algoNote != null ? '\n${c.algoNote}' : ''}',
+                  style: const TextStyle(fontSize: 11),
+                ),
                 trailing: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -2663,7 +2906,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
     );
   }
 
-  Future<void> _confirmSquareOffPosition(DemoTrade trade) async {
+  Future<void> _confirmSquareOffPosition(DemoTrade trade, {required bool isAlgo}) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -2697,7 +2940,11 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
     );
 
     if (confirmed == true) {
-      await _service.squareOffPosition(trade.id);
+      if (isAlgo) {
+        await _algoService.squareOffPosition(trade.id);
+      } else {
+        await _service.squareOffPosition(trade.id);
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

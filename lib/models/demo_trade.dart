@@ -29,7 +29,7 @@ class DemoTrade {
   final DateTime openedAt;
   DateTime? closedAt;
   final String? algoRuleId;
-  final String? algoNote;
+  String? algoNote;
 
   DemoTrade({
     required this.id,
@@ -182,7 +182,7 @@ class DemoTrade {
   factory DemoTrade.fromJson(String source) => DemoTrade.fromMap(jsonDecode(source));
 }
 
-/// Auto-Trade Algo Rule linking a Stock to Alert Buy / Sell triggers inside Demo Trading.
+/// Auto-Trade Algo Rule linking a Stock to Alert Buy / Sell triggers + Profit Target / Stop Loss inside Algo Trading.
 class DemoAlgoRule {
   final String id;
   final String symbol;
@@ -192,6 +192,8 @@ class DemoAlgoRule {
   final String buyAlertLabel;
   final String? sellAlertId;
   final String sellAlertLabel;
+  final double? targetProfitPct;
+  final double? stopLossPct;
   final bool enabled;
   final int totalBuys;
   final int totalSells;
@@ -208,6 +210,8 @@ class DemoAlgoRule {
     this.buyAlertLabel = 'None',
     this.sellAlertId,
     this.sellAlertLabel = 'None',
+    this.targetProfitPct,
+    this.stopLossPct,
     this.enabled = true,
     this.totalBuys = 0,
     this.totalSells = 0,
@@ -225,6 +229,8 @@ class DemoAlgoRule {
     String? buyAlertLabel,
     String? sellAlertId,
     String? sellAlertLabel,
+    double? targetProfitPct,
+    double? stopLossPct,
     bool? enabled,
     int? totalBuys,
     int? totalSells,
@@ -233,6 +239,8 @@ class DemoAlgoRule {
     DateTime? createdAt,
     bool clearBuyAlert = false,
     bool clearSellAlert = false,
+    bool clearTargetProfit = false,
+    bool clearStopLoss = false,
   }) {
     return DemoAlgoRule(
       id: id ?? this.id,
@@ -243,6 +251,8 @@ class DemoAlgoRule {
       buyAlertLabel: buyAlertLabel ?? this.buyAlertLabel,
       sellAlertId: clearSellAlert ? null : (sellAlertId ?? this.sellAlertId),
       sellAlertLabel: sellAlertLabel ?? this.sellAlertLabel,
+      targetProfitPct: clearTargetProfit ? null : (targetProfitPct ?? this.targetProfitPct),
+      stopLossPct: clearStopLoss ? null : (stopLossPct ?? this.stopLossPct),
       enabled: enabled ?? this.enabled,
       totalBuys: totalBuys ?? this.totalBuys,
       totalSells: totalSells ?? this.totalSells,
@@ -262,6 +272,8 @@ class DemoAlgoRule {
       'buy_alert_label': buyAlertLabel,
       'sell_alert_id': sellAlertId,
       'sell_alert_label': sellAlertLabel,
+      'target_profit_pct': targetProfitPct,
+      'stop_loss_pct': stopLossPct,
       'enabled': enabled,
       'total_buys': totalBuys,
       'total_sells': totalSells,
@@ -281,6 +293,8 @@ class DemoAlgoRule {
       buyAlertLabel: map['buy_alert_label']?.toString() ?? 'None',
       sellAlertId: map['sell_alert_id']?.toString(),
       sellAlertLabel: map['sell_alert_label']?.toString() ?? 'None',
+      targetProfitPct: (map['target_profit_pct'] as num?)?.toDouble(),
+      stopLossPct: (map['stop_loss_pct'] as num?)?.toDouble(),
       enabled: map['enabled'] as bool? ?? true,
       totalBuys: (map['total_buys'] as num?)?.toInt() ?? 0,
       totalSells: (map['total_sells'] as num?)?.toInt() ?? 0,

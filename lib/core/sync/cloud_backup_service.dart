@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/portfolio_repository.dart';
+import '../demo_trading/algo_trading_service.dart';
 import '../demo_trading/demo_trading_service.dart';
 import '../notifications/technical_alert_service.dart';
 import 'central_server_client.dart';
@@ -181,6 +182,8 @@ class CloudBackupService {
 
     await DemoTradingService.instance.ensureLoaded();
     final demoTradingState = DemoTradingService.instance.exportState();
+    await AlgoTradingService.instance.ensureLoaded();
+    final algoTradingState = AlgoTradingService.instance.exportState();
     final savedAverages = await LocalStorageSync.getSavedAverages();
 
     final angelSettings = <String, dynamic>{
@@ -208,6 +211,7 @@ class CloudBackupService {
     fullData['app'] = 'Progress Plus';
     fullData['exported_at'] = DateTime.now().toIso8601String();
     fullData['demo_trading'] = demoTradingState;
+    fullData['algo_trading'] = algoTradingState;
     fullData['saved_averages'] = savedAverages;
     if (!forCloud) {
       fullData['angel_settings'] = angelSettings;
@@ -485,12 +489,17 @@ class CloudBackupService {
       final accountsCount = (data['accounts'] as List?)?.length ?? 0;
       final txCount = (data['transactions'] as List?)?.length ?? 0;
 
-      // 2. Restore Demo Trading
+      // 2. Restore Demo Trading & Algo Trading separately
       int demoPositionsCount = 0;
       if (data.containsKey('demo_trading') && data['demo_trading'] is Map) {
         final demoMap = Map<String, dynamic>.from(data['demo_trading'] as Map);
         await DemoTradingService.instance.restoreState(demoMap);
         demoPositionsCount = DemoTradingService.instance.openPositions.length;
+      }
+      if (data.containsKey('algo_trading') && data['algo_trading'] is Map) {
+        final algoMap = Map<String, dynamic>.from(data['algo_trading'] as Map);
+        await AlgoTradingService.instance.restoreState(algoMap);
+        demoPositionsCount += AlgoTradingService.instance.openPositions.length;
       }
 
       // 3. Restore Average Calculator Saved Positions
@@ -635,8 +644,19 @@ class CloudBackupService {
     final avgs = (data['saved_averages'] as List?)?.length ?? 0;
     final demoOpen = ((data['demo_trading'] as Map?)?['open_positions'] as List?)?.length ?? 0;
     final demoClosed = ((data['demo_trading'] as Map?)?['closed_trades'] as List?)?.length ?? 0;
+    final algoOpen = ((data['algo_trading'] as Map?)?['open_positions'] as List?)?.length ?? 0;
+    final algoClosed = ((data['algo_trading'] as Map?)?['closed_trades'] as List?)?.length ?? 0;
+    final algoRulesCount = ((data['algo_trading'] as Map?)?['algo_rules'] as List?)?.length ?? 0;
     final hasGoogle = data['google_profile'] is Map;
-    return accts > 0 || txs > 0 || avgs > 0 || demoOpen > 0 || demoClosed > 0 || hasGoogle;
+    return accts > 0 ||
+        txs > 0 ||
+        avgs > 0 ||
+        demoOpen > 0 ||
+        demoClosed > 0 ||
+        algoOpen > 0 ||
+        algoClosed > 0 ||
+        algoRulesCount > 0 ||
+        hasGoogle;
   }
 
   DateTime _backupTimestamp(Map<String, dynamic> data) {
@@ -793,8 +813,12 @@ class CloudBackupService {
       final accounts = await _repo.getAccounts();
       final txs = await _repo.getTransactions();
       await DemoTradingService.instance.ensureLoaded();
+      await AlgoTradingService.instance.ensureLoaded();
       final demoEmpty = DemoTradingService.instance.openPositions.isEmpty &&
-          DemoTradingService.instance.closedTrades.isEmpty;
+          DemoTradingService.instance.closedTrades.isEmpty &&
+          AlgoTradingService.instance.openPositions.isEmpty &&
+          AlgoTradingService.instance.closedTrades.isEmpty &&
+          AlgoTradingService.instance.algoRules.isEmpty;
       final savedAvgs = await LocalStorageSync.getSavedAverages();
       final googleUser = await getGoogleUser();
 

@@ -541,3 +541,28 @@ def test_ema_cross_filters_and_combo_rsi3_ema2():
         is_group=False,
     )
     assert res_combo["matched"] is True
+
+    # Day Up Down Percent (price_down_is_up = True -> Up %)
+    up_rule = {
+        "id": "day_up_1",
+        "symbol": "TCS",
+        "exchange": "NSE",
+        "type": "combo",
+        "timeframe": "m1",
+        "confirm_candle_close": False,
+        "use_price_down": True,
+        "price_down_is_up": True,
+        "min_price_down_pct": 2.0,
+    }
+    res_up = evaluate_target(
+        symbol="TCS",
+        rule=up_rule,
+        bars_by_tf={"m1": bullish_bars, "d1": bullish_bars},
+        live_ltp=206.0,
+        live_prev_close=200.0,
+        prev_bar_iso="",
+        prev_val=None,
+        prev_armed_locked=False,
+        is_group=False,
+    )
+    assert res_up["matched"] is True

@@ -204,9 +204,10 @@ class TechnicalAlertRule {
   final int crossEmaFilter2Period;
   final bool crossEmaFilter2Above;
 
-  // Intraday Pullback (% down vs prev close) + Armed Flag State
+  // Intraday Pullback (% Up or Down vs prev close) + Armed Flag State
   final bool usePriceDownCondition;
   final double minPriceDownPct;
+  final bool priceDownIsUp;
   final bool isArmedLocked;
   final Map<String, bool> groupArmedFlags;
 
@@ -276,6 +277,7 @@ class TechnicalAlertRule {
     this.crossEmaFilter2Above = true,
     this.usePriceDownCondition = false,
     this.minPriceDownPct = 0.0,
+    this.priceDownIsUp = false,
     this.isArmedLocked = false,
     this.groupArmedFlags = const {},
     required this.createdAt,
@@ -386,6 +388,7 @@ class TechnicalAlertRule {
     bool? crossEmaFilter2Above,
     bool? usePriceDownCondition,
     double? minPriceDownPct,
+    bool? priceDownIsUp,
     bool? isArmedLocked,
     Map<String, bool>? groupArmedFlags,
     DateTime? createdAt,
@@ -454,6 +457,7 @@ class TechnicalAlertRule {
       crossEmaFilter2Above: crossEmaFilter2Above ?? this.crossEmaFilter2Above,
       usePriceDownCondition: usePriceDownCondition ?? this.usePriceDownCondition,
       minPriceDownPct: minPriceDownPct ?? this.minPriceDownPct,
+      priceDownIsUp: priceDownIsUp ?? this.priceDownIsUp,
       isArmedLocked: isArmedLocked ?? this.isArmedLocked,
       groupArmedFlags: groupArmedFlags ?? this.groupArmedFlags,
       createdAt: createdAt ?? this.createdAt,
@@ -525,9 +529,10 @@ class TechnicalAlertRule {
           );
         }
         if (usePriceDownCondition) {
+          final dirLabel = priceDownIsUp ? 'Up' : 'Down';
           parts.add(minPriceDownPct > 0
-              ? 'Price Down >= ${minPriceDownPct.toStringAsFixed(1)}%'
-              : 'Price Down (< Prev Close)');
+              ? 'Day $dirLabel >= ${minPriceDownPct.toStringAsFixed(1)}%'
+              : 'Day $dirLabel (${priceDownIsUp ? '>' : '<'} Prev Close)');
         }
         return parts.isEmpty ? 'Multi Indicator Alert' : parts.join(' AND ');
     }
@@ -595,6 +600,7 @@ class TechnicalAlertRule {
       'cross_ema_filter_2_above': crossEmaFilter2Above,
       'use_price_down': usePriceDownCondition,
       'min_price_down_pct': minPriceDownPct,
+      'price_down_is_up': priceDownIsUp,
       'is_armed_locked': isArmedLocked,
       'group_armed_flags': groupArmedFlags,
       'created_at': createdAt.toIso8601String(),
@@ -711,6 +717,7 @@ class TechnicalAlertRule {
       crossEmaFilter2Above: map['cross_ema_filter_2_above'] as bool? ?? true,
       usePriceDownCondition: map['use_price_down'] as bool? ?? false,
       minPriceDownPct: (map['min_price_down_pct'] as num?)?.toDouble() ?? 0.0,
+      priceDownIsUp: map['price_down_is_up'] as bool? ?? false,
       isArmedLocked: map['is_armed_locked'] as bool? ?? false,
       groupArmedFlags: rawArmedFlags,
       createdAt: DateTime.tryParse(map['created_at']?.toString() ?? '') ?? DateTime.now(),
