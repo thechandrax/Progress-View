@@ -52,8 +52,12 @@ def required_timeframes(rule: dict[str, Any]) -> list[str]:
         tfs.append(str(rule.get("rsi_tf") or base_tf))
     if rule.get("use_rsi2_cond"):
         tfs.append(str(rule.get("rsi2_tf") or "d1"))
+    if rule.get("use_rsi3_cond"):
+        tfs.append(str(rule.get("rsi3_tf") or base_tf))
     if rule.get("use_ema_cond"):
         tfs.append(str(rule.get("ema_tf") or base_tf))
+    if rule.get("use_ema2_cond"):
+        tfs.append(str(rule.get("ema2_tf") or base_tf))
     if rule.get("use_price_down"):
         tfs.append("d1")
     if not tfs and rule.get("use_price_cond"):
@@ -395,6 +399,10 @@ def evaluate_target(
     elif rtype == "emaCross":
         bars = safe_bars(base_tf)
         req_p = max(ema_period, ema_slow)
+        if rule.get("use_cross_ema_filter_1"):
+            req_p = max(req_p, int(rule.get("cross_ema_filter_1_period") or 50))
+        if rule.get("use_cross_ema_filter_2"):
+            req_p = max(req_p, int(rule.get("cross_ema_filter_2_period") or 100))
         if not bars or len(bars) < req_p + 5:
             return {"matched": False, "next_armed_locked": prev_armed_locked}
         closes = [b.close for b in bars]
@@ -406,9 +414,24 @@ def evaluate_target(
         still_locked_side = still_on_triggered_side(condition, fast[0], slow[0])
         bar_iso = bars[-1].timestamp
         matched = evaluate_condition(condition, fast[0], fast[1], slow[0], slow[1])
+        filter_labels: list[str] = []
+        for idx, def_p in ((1, 50), (2, 100)):
+            if not rule.get(f"use_cross_ema_filter_{idx}"):
+                continue
+            fp = max(2, int(rule.get(f"cross_ema_filter_{idx}_period") or def_p))
+            above = bool(rule.get(f"cross_ema_filter_{idx}_above", True))
+            f_ema = compute_ema(closes, fp)
+            if not f_ema:
+                return {"matched": False, "next_armed_locked": prev_armed_locked}
+            ref_close = latest_price if (latest_price is not None and latest_price > 0) else closes[-1]
+            ok_filter = (ref_close > f_ema[0]) if above else (ref_close < f_ema[0])
+            matched = matched and ok_filter
+            still_locked_side = still_locked_side and ok_filter
+            filter_labels.append(f"Price {'>' if above else '<'} EMA({fp})")
         tf_up = _TF_LABEL.get(base_tf, "1m").upper()
         title = alert_title
-        lead_msg = f"EMA({ema_period}) {tf_up} {_tv_cond_op(condition)} EMA({ema_slow})"
+        base_lead = f"EMA({ema_period}) {tf_up} {_tv_cond_op(condition)} EMA({ema_slow})"
+        lead_msg = f"{base_lead} & {' & '.join(filter_labels)}" if filter_labels else base_lead
         msg = _fmt_msg(lead_msg)
 
     elif rtype == "combo":
@@ -420,6 +443,68 @@ def evaluate_target(
         fast_rsi_cond = "greaterThan"
         fast_rsi_target = 45.0
         fast_rsi_max: Optional[float] = None
+
+        def _eval_rsi_block(
+            r_tf: str,
+            r_period: int,
+            r_cond: str,
+            r_target: float,
+            r_max: Optional[float],
+            *,
+            is_primary: bool,
+        ) -> bool:
+            nonlocal current_val, fast_rsi_val, fast_rsi_cond, fast_rsi_target, fast_rsi_max
+            bars = safe_bars(r_tf)
+            if not bars or len(bars) < r_period + 8:
+                return False
+            snap = compute_wilder_rsi([b.close for b in bars], r_period)
+            if not snap:
+                return False
+            checks.append(evaluate_condition(r_cond, snap[0], snap[1], r_target, target_max=r_max))
+            if is_primary:
+                fast_rsi_val = snap[0]
+                fast_rsi_cond = r_cond
+                fast_rsi_target = r_target
+                fast_rsi_max = r_max
+            else:
+                side_states.append(still_on_triggered_side(r_cond, snap[0], r_target, r_max))
+            current_val = current_val if current_val is not None else snap[0]
+            parts.append(f"RSI({r_period})[{_TF_LABEL.get(r_tf, r_tf)}] {snap[0]:.1f}")
+            tf_entries.append((_TF_MINUTES.get(r_tf, 1), bars[-1].timestamp, _TF_LABEL.get(r_tf, r_tf)))
+            return True
+
+        def _eval_ema_block(
+            e_tf: str,
+            fast_ep: int,
+            slow_ep: int,
+            e_cond: str,
+            e_cross: bool,
+        ) -> bool:
+            nonlocal current_val
+            bars = safe_bars(e_tf)
+            req_p = max(fast_ep, slow_ep) if e_cross else fast_ep
+            if not bars or len(bars) < req_p + 5:
+                return False
+            closes = [b.close for b in bars]
+            if e_cross:
+                fast = compute_ema(closes, fast_ep)
+                slow = compute_ema(closes, slow_ep)
+                if not fast or not slow:
+                    return False
+                checks.append(evaluate_condition(e_cond, fast[0], fast[1], slow[0], slow[1]))
+                side_states.append(still_on_triggered_side(e_cond, fast[0], slow[0]))
+                current_val = current_val if current_val is not None else fast[0]
+                parts.append(f"EMA{fast_ep}/EMA{slow_ep}[{_TF_LABEL.get(e_tf, e_tf)}]")
+            else:
+                ema = compute_ema(closes, fast_ep)
+                if not ema:
+                    return False
+                checks.append(evaluate_condition(e_cond, closes[-1], closes[-2], ema[0], ema[1]))
+                side_states.append(still_on_triggered_side(e_cond, closes[-1], ema[0]))
+                current_val = current_val if current_val is not None else closes[-1]
+                parts.append(f"EMA({fast_ep})[{_TF_LABEL.get(e_tf, e_tf)}] {curr_sym}{ema[0]:.1f}")
+            tf_entries.append((_TF_MINUTES.get(e_tf, 1), bars[-1].timestamp, _TF_LABEL.get(e_tf, e_tf)))
+            return True
 
         if rule.get("use_price_cond"):
             if latest_price is None or latest_price <= 0:
@@ -433,70 +518,62 @@ def evaluate_target(
             parts.append(f"LTP {curr_sym}{latest_price:.2f}")
 
         if rule.get("use_rsi_cond"):
-            r_tf = str(rule.get("rsi_tf") or base_tf)
-            bars = safe_bars(r_tf)
-            if not bars or len(bars) < rsi_period + 8:
+            ok = _eval_rsi_block(
+                str(rule.get("rsi_tf") or base_tf),
+                rsi_period,
+                str(rule.get("rsi_cond") or "lessThan"),
+                float(rule.get("rsi_target") or 30.0),
+                float(rule["rsi_target_max"]) if rule.get("rsi_target_max") is not None else None,
+                is_primary=True,
+            )
+            if not ok:
                 return {"matched": False, "next_armed_locked": prev_armed_locked}
-            r_cond = str(rule.get("rsi_cond") or "lessThan")
-            r_target = float(rule.get("rsi_target") or 30.0)
-            r_max = float(rule["rsi_target_max"]) if rule.get("rsi_target_max") is not None else None
-            rsi_snap = compute_wilder_rsi([b.close for b in bars], rsi_period)
-            if not rsi_snap:
-                return {"matched": False, "next_armed_locked": prev_armed_locked}
-            checks.append(evaluate_condition(r_cond, rsi_snap[0], rsi_snap[1], r_target, target_max=r_max))
-            fast_rsi_val = rsi_snap[0]
-            fast_rsi_cond = r_cond
-            fast_rsi_target = r_target
-            fast_rsi_max = r_max
-            current_val = current_val if current_val is not None else rsi_snap[0]
-            parts.append(f"RSI({rsi_period})[{_TF_LABEL.get(r_tf, r_tf)}] {rsi_snap[0]:.1f}")
-            tf_entries.append((_TF_MINUTES.get(r_tf, 1), bars[-1].timestamp, _TF_LABEL.get(r_tf, r_tf)))
 
         if rule.get("use_rsi2_cond"):
-            r2_tf = str(rule.get("rsi2_tf") or "d1")
-            r2_period = int(rule.get("rsi2_period") or 14)
-            bars = safe_bars(r2_tf)
-            if not bars or len(bars) < r2_period + 8:
+            ok = _eval_rsi_block(
+                str(rule.get("rsi2_tf") or "d1"),
+                int(rule.get("rsi2_period") or 14),
+                str(rule.get("rsi2_cond") or "greaterThan"),
+                float(rule.get("rsi2_target") or 60.0),
+                float(rule["rsi2_target_max"]) if rule.get("rsi2_target_max") is not None else None,
+                is_primary=False,
+            )
+            if not ok:
                 return {"matched": False, "next_armed_locked": prev_armed_locked}
-            r2_cond = str(rule.get("rsi2_cond") or "greaterThan")
-            r2_target = float(rule.get("rsi2_target") or 60.0)
-            r2_max = float(rule["rsi2_target_max"]) if rule.get("rsi2_target_max") is not None else None
-            rsi2 = compute_wilder_rsi([b.close for b in bars], r2_period)
-            if not rsi2:
+
+        if rule.get("use_rsi3_cond"):
+            ok = _eval_rsi_block(
+                str(rule.get("rsi3_tf") or base_tf),
+                int(rule.get("rsi3_period") or 14),
+                str(rule.get("rsi3_cond") or "greaterThan"),
+                float(rule.get("rsi3_target") or 60.0),
+                float(rule["rsi3_target_max"]) if rule.get("rsi3_target_max") is not None else None,
+                is_primary=False,
+            )
+            if not ok:
                 return {"matched": False, "next_armed_locked": prev_armed_locked}
-            checks.append(evaluate_condition(r2_cond, rsi2[0], rsi2[1], r2_target, target_max=r2_max))
-            side_states.append(still_on_triggered_side(r2_cond, rsi2[0], r2_target, r2_max))
-            current_val = current_val if current_val is not None else rsi2[0]
-            parts.append(f"RSI({r2_period})[{_TF_LABEL.get(r2_tf, r2_tf)}] {rsi2[0]:.1f}")
-            tf_entries.append((_TF_MINUTES.get(r2_tf, 1440), bars[-1].timestamp, _TF_LABEL.get(r2_tf, r2_tf)))
 
         if rule.get("use_ema_cond"):
-            e_tf = str(rule.get("ema_tf") or base_tf)
-            bars = safe_bars(e_tf)
-            e_cond = str(rule.get("ema_cond") or "greaterThan")
-            e_cross = bool(rule.get("ema_is_cross", False))
-            req_p = max(ema_period, ema_slow) if e_cross else ema_period
-            if not bars or len(bars) < req_p + 5:
+            ok = _eval_ema_block(
+                str(rule.get("ema_tf") or base_tf),
+                ema_period,
+                ema_slow,
+                str(rule.get("ema_cond") or "greaterThan"),
+                bool(rule.get("ema_is_cross", False)),
+            )
+            if not ok:
                 return {"matched": False, "next_armed_locked": prev_armed_locked}
-            closes = [b.close for b in bars]
-            if e_cross:
-                fast = compute_ema(closes, ema_period)
-                slow = compute_ema(closes, ema_slow)
-                if not fast or not slow:
-                    return {"matched": False, "next_armed_locked": prev_armed_locked}
-                checks.append(evaluate_condition(e_cond, fast[0], fast[1], slow[0], slow[1]))
-                side_states.append(still_on_triggered_side(e_cond, fast[0], slow[0]))
-                current_val = current_val if current_val is not None else fast[0]
-                parts.append(f"EMA{ema_period}/EMA{ema_slow}[{_TF_LABEL.get(e_tf, e_tf)}]")
-            else:
-                ema = compute_ema(closes, ema_period)
-                if not ema:
-                    return {"matched": False, "next_armed_locked": prev_armed_locked}
-                checks.append(evaluate_condition(e_cond, closes[-1], closes[-2], ema[0], ema[1]))
-                side_states.append(still_on_triggered_side(e_cond, closes[-1], ema[0]))
-                current_val = current_val if current_val is not None else closes[-1]
-                parts.append(f"EMA({ema_period})[{_TF_LABEL.get(e_tf, e_tf)}] {curr_sym}{ema[0]:.1f}")
-            tf_entries.append((_TF_MINUTES.get(e_tf, 1), bars[-1].timestamp, _TF_LABEL.get(e_tf, e_tf)))
+
+        if rule.get("use_ema2_cond"):
+            ok = _eval_ema_block(
+                str(rule.get("ema2_tf") or base_tf),
+                int(rule.get("ema2_period") or 50),
+                int(rule.get("ema2_slow_period") or 200),
+                str(rule.get("ema2_cond") or "greaterThan"),
+                bool(rule.get("ema2_is_cross", False)),
+            )
+            if not ok:
+                return {"matched": False, "next_armed_locked": prev_armed_locked}
 
         if rule.get("use_price_down"):
             d1_bars = bars_by_tf.get("d1") or []

@@ -429,3 +429,115 @@ def test_user_auth_isolation_multi_fcm_and_backup_snapshot(tmp_path: Path) -> No
         push_info = client.post("/api/v1/alerts/test-push", params={"device_id": "user_u1"}, headers={"Authorization": "Bearer tok_u1"})
         assert push_info.status_code == 200
         assert push_info.json()["devices_notified"] == 1
+
+
+def test_ema_cross_filters_and_combo_rsi3_ema2():
+    closes = [float(100 + i) for i in range(120)]
+    # Gentle pullback (< 25% outlier limit) pulls close below EMA(50) while Fast EMA(9) > Slow EMA(21) remains true
+    closes[-1] = 191.0
+    bars = [
+        Bar(
+            timestamp=f"2026-12-07T09:{i // 60:02d}:{i % 60:02d}+05:30",
+            open=c,
+            high=c + 1.0,
+            low=c - 1.0,
+            close=c,
+        )
+        for i, c in enumerate(closes)
+    ]
+
+    # Without EMA 50 filter -> matches Greater Than (EMA 9 > EMA 21)
+    base_rule = {
+        "id": "ec_base",
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "type": "emaCross",
+        "condition": "greaterThan",
+        "timeframe": "m3",
+        "ema_period": 9,
+        "ema_slow_period": 21,
+        "confirm_candle_close": False,
+    }
+    res_no_filter = evaluate_target(
+        symbol="RELIANCE",
+        rule=base_rule,
+        bars_by_tf={"m3": bars},
+        live_ltp=191.0,
+        live_prev_close=190.0,
+        prev_bar_iso="",
+        prev_val=None,
+        prev_armed_locked=False,
+        is_group=False,
+    )
+    assert res_no_filter["matched"] is True
+
+    # With Price Above 50 EMA filter enabled -> blocked because close (191.0) < EMA(50)
+    filtered_rule = {
+        **base_rule,
+        "use_cross_ema_filter_1": True,
+        "cross_ema_filter_1_period": 50,
+        "cross_ema_filter_1_above": True,
+        "use_cross_ema_filter_2": True,
+        "cross_ema_filter_2_period": 100,
+        "cross_ema_filter_2_above": True,
+    }
+    res_filtered = evaluate_target(
+        symbol="RELIANCE",
+        rule=filtered_rule,
+        bars_by_tf={"m3": bars},
+        live_ltp=191.0,
+        live_prev_close=190.0,
+        prev_bar_iso="",
+        prev_val=None,
+        prev_armed_locked=False,
+        is_group=False,
+    )
+    assert res_filtered["matched"] is False
+
+    # Combo Multi Indicator with RSI #3 and EMA #2
+    bullish_bars = [
+        Bar(
+            timestamp=f"2026-12-07T10:{i // 60:02d}:{i % 60:02d}+05:30",
+            open=float(100 + i),
+            high=float(101 + i),
+            low=float(99 + i),
+            close=float(100 + i),
+        )
+        for i in range(120)
+    ]
+    combo_rule = {
+        "id": "combo_ext",
+        "symbol": "TCS",
+        "exchange": "NSE",
+        "type": "combo",
+        "timeframe": "m1",
+        "confirm_candle_close": False,
+        "use_rsi_cond": True,
+        "rsi_tf": "m1",
+        "rsi_period": 14,
+        "rsi_cond": "greaterThan",
+        "rsi_target": 50.0,
+        "use_rsi3_cond": True,
+        "rsi3_tf": "m5",
+        "rsi3_period": 14,
+        "rsi3_cond": "greaterThan",
+        "rsi3_target": 50.0,
+        "use_ema2_cond": True,
+        "ema2_tf": "d1",
+        "ema2_period": 50,
+        "ema2_slow_period": 100,
+        "ema2_cond": "greaterThan",
+        "ema2_is_cross": True,
+    }
+    res_combo = evaluate_target(
+        symbol="TCS",
+        rule=combo_rule,
+        bars_by_tf={"m1": bullish_bars, "m5": bullish_bars, "d1": bullish_bars},
+        live_ltp=219.0,
+        live_prev_close=218.0,
+        prev_bar_iso="",
+        prev_val=None,
+        prev_armed_locked=False,
+        is_group=False,
+    )
+    assert res_combo["matched"] is True

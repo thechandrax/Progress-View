@@ -28,6 +28,8 @@ class DemoTrade {
   double marginBlocked;          // Virtual cash locked for this position
   final DateTime openedAt;
   DateTime? closedAt;
+  final String? algoRuleId;
+  final String? algoNote;
 
   DemoTrade({
     required this.id,
@@ -51,6 +53,8 @@ class DemoTrade {
     required this.marginBlocked,
     required this.openedAt,
     this.closedAt,
+    this.algoRuleId,
+    this.algoNote,
   });
 
   bool get isOpen => status == DemoOrderStatus.open;
@@ -124,6 +128,8 @@ class DemoTrade {
       'marginBlocked': marginBlocked,
       'openedAt': openedAt.toIso8601String(),
       'closedAt': closedAt?.toIso8601String(),
+      'algoRuleId': algoRuleId,
+      'algoNote': algoNote,
     };
   }
 
@@ -167,9 +173,124 @@ class DemoTrade {
       marginBlocked: (map['marginBlocked'] as num?)?.toDouble() ?? 0.0,
       openedAt: DateTime.parse(map['openedAt'] as String),
       closedAt: map['closedAt'] != null ? DateTime.parse(map['closedAt'] as String) : null,
+      algoRuleId: map['algoRuleId']?.toString(),
+      algoNote: map['algoNote']?.toString(),
     );
   }
 
   String toJson() => jsonEncode(toMap());
   factory DemoTrade.fromJson(String source) => DemoTrade.fromMap(jsonDecode(source));
+}
+
+/// Auto-Trade Algo Rule linking a Stock to Alert Buy / Sell triggers inside Demo Trading.
+class DemoAlgoRule {
+  final String id;
+  final String symbol;
+  final String exchange;
+  final int qty;
+  final String? buyAlertId;
+  final String buyAlertLabel;
+  final String? sellAlertId;
+  final String sellAlertLabel;
+  final bool enabled;
+  final int totalBuys;
+  final int totalSells;
+  final String? lastActionText;
+  final DateTime? lastActionAt;
+  final DateTime createdAt;
+
+  const DemoAlgoRule({
+    required this.id,
+    required this.symbol,
+    this.exchange = 'NSE',
+    required this.qty,
+    this.buyAlertId,
+    this.buyAlertLabel = 'None',
+    this.sellAlertId,
+    this.sellAlertLabel = 'None',
+    this.enabled = true,
+    this.totalBuys = 0,
+    this.totalSells = 0,
+    this.lastActionText,
+    this.lastActionAt,
+    required this.createdAt,
+  });
+
+  DemoAlgoRule copyWith({
+    String? id,
+    String? symbol,
+    String? exchange,
+    int? qty,
+    String? buyAlertId,
+    String? buyAlertLabel,
+    String? sellAlertId,
+    String? sellAlertLabel,
+    bool? enabled,
+    int? totalBuys,
+    int? totalSells,
+    String? lastActionText,
+    DateTime? lastActionAt,
+    DateTime? createdAt,
+    bool clearBuyAlert = false,
+    bool clearSellAlert = false,
+  }) {
+    return DemoAlgoRule(
+      id: id ?? this.id,
+      symbol: symbol ?? this.symbol,
+      exchange: exchange ?? this.exchange,
+      qty: qty ?? this.qty,
+      buyAlertId: clearBuyAlert ? null : (buyAlertId ?? this.buyAlertId),
+      buyAlertLabel: buyAlertLabel ?? this.buyAlertLabel,
+      sellAlertId: clearSellAlert ? null : (sellAlertId ?? this.sellAlertId),
+      sellAlertLabel: sellAlertLabel ?? this.sellAlertLabel,
+      enabled: enabled ?? this.enabled,
+      totalBuys: totalBuys ?? this.totalBuys,
+      totalSells: totalSells ?? this.totalSells,
+      lastActionText: lastActionText ?? this.lastActionText,
+      lastActionAt: lastActionAt ?? this.lastActionAt,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'symbol': symbol,
+      'exchange': exchange,
+      'qty': qty,
+      'buy_alert_id': buyAlertId,
+      'buy_alert_label': buyAlertLabel,
+      'sell_alert_id': sellAlertId,
+      'sell_alert_label': sellAlertLabel,
+      'enabled': enabled,
+      'total_buys': totalBuys,
+      'total_sells': totalSells,
+      'last_action_text': lastActionText,
+      'last_action_at': lastActionAt?.toIso8601String(),
+      'created_at': createdAt.toIso8601String(),
+    };
+  }
+
+  factory DemoAlgoRule.fromMap(Map<String, dynamic> map) {
+    return DemoAlgoRule(
+      id: map['id']?.toString() ?? 'algo_${DateTime.now().microsecondsSinceEpoch}',
+      symbol: (map['symbol']?.toString() ?? '').trim().toUpperCase(),
+      exchange: (map['exchange']?.toString() ?? 'NSE').trim().toUpperCase(),
+      qty: ((map['qty'] as num?)?.toInt() ?? 1).clamp(1, 1000000),
+      buyAlertId: map['buy_alert_id']?.toString(),
+      buyAlertLabel: map['buy_alert_label']?.toString() ?? 'None',
+      sellAlertId: map['sell_alert_id']?.toString(),
+      sellAlertLabel: map['sell_alert_label']?.toString() ?? 'None',
+      enabled: map['enabled'] as bool? ?? true,
+      totalBuys: (map['total_buys'] as num?)?.toInt() ?? 0,
+      totalSells: (map['total_sells'] as num?)?.toInt() ?? 0,
+      lastActionText: map['last_action_text']?.toString(),
+      lastActionAt: map['last_action_at'] != null
+          ? DateTime.tryParse(map['last_action_at'].toString())
+          : null,
+      createdAt: map['created_at'] != null
+          ? (DateTime.tryParse(map['created_at'].toString()) ?? DateTime.now())
+          : DateTime.now(),
+    );
+  }
 }

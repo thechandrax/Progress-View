@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/demo_trade.dart';
+import '../../models/technical_alert.dart';
 import '../sync/local_storage_sync.dart';
 
 class DemoTradingSummary {
@@ -41,22 +42,80 @@ class DemoTradingService extends ChangeNotifier {
   static const String _kCashKey = 'progressplus_demo_cash_v2';
   static const String _kOpenTradesKey = 'progressplus_demo_open_trades_v2';
   static const String _kClosedTradesKey = 'progressplus_demo_closed_trades_v2';
+  static const String _kAverageSameStockKey = 'progressplus_demo_average_same_stock_v1';
+  static const String _kAlgoAutoTradeKey = 'progressplus_demo_algo_auto_enabled_v1';
+  static const String _kAlgoRulesKey = 'progressplus_demo_algo_rules_v1';
+  static const String _kProcessedLogIdsKey = 'progressplus_demo_algo_processed_logs_v1';
 
   double _availableCash = kDefaultCapital;
   final List<DemoTrade> _openPositions = [];
   final List<DemoTrade> _closedTrades = [];
+  bool _averageSameStock = false; // Default OFF: each buy shows separately unless user ticks Average
+  bool _algoAutoTradeEnabled = true;
+  final List<DemoAlgoRule> _algoRules = [];
+  final List<String> _processedAlertLogIds = [];
   bool _isLoaded = false;
 
   double get availableCash => _availableCash;
   List<DemoTrade> get openPositions => List.unmodifiable(_openPositions);
   List<DemoTrade> get closedTrades => List.unmodifiable(_closedTrades);
+  bool get averageSameStock => _averageSameStock;
+  bool get algoAutoTradeEnabled => _algoAutoTradeEnabled;
+  List<DemoAlgoRule> get algoRules => List.unmodifiable(_algoRules);
   bool get isLoaded => _isLoaded;
+
+  Future<void> setAverageSameStock(bool enabled) async {
+    await ensureLoaded();
+    if (_averageSameStock == enabled) return;
+    _averageSameStock = enabled;
+    await _persistState();
+    notifyListeners();
+  }
+
+  Future<void> setAlgoAutoTradeEnabled(bool enabled) async {
+    await ensureLoaded();
+    if (_algoAutoTradeEnabled == enabled) return;
+    _algoAutoTradeEnabled = enabled;
+    await _persistState();
+    notifyListeners();
+  }
+
+  Future<DemoAlgoRule> upsertAlgoRule(DemoAlgoRule rule) async {
+    await ensureLoaded();
+    final idx = _algoRules.indexWhere((r) => r.id == rule.id);
+    if (idx != -1) {
+      _algoRules[idx] = rule;
+    } else {
+      _algoRules.insert(0, rule);
+    }
+    await _persistState();
+    notifyListeners();
+    return rule;
+  }
+
+  Future<void> toggleAlgoRule(String ruleId, bool enabled) async {
+    await ensureLoaded();
+    final idx = _algoRules.indexWhere((r) => r.id == ruleId);
+    if (idx == -1) return;
+    _algoRules[idx] = _algoRules[idx].copyWith(enabled: enabled);
+    await _persistState();
+    notifyListeners();
+  }
+
+  Future<void> deleteAlgoRule(String ruleId) async {
+    await ensureLoaded();
+    _algoRules.removeWhere((r) => r.id == ruleId);
+    await _persistState();
+    notifyListeners();
+  }
 
   Future<void> ensureLoaded() async {
     if (_isLoaded) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       _availableCash = prefs.getDouble(_kCashKey) ?? kDefaultCapital;
+      _averageSameStock = prefs.getBool(_kAverageSameStockKey) ?? false;
+      _algoAutoTradeEnabled = prefs.getBool(_kAlgoAutoTradeKey) ?? true;
 
       final openRaw = prefs.getString(_kOpenTradesKey);
       if (openRaw != null && openRaw.isNotEmpty) {
@@ -76,6 +135,23 @@ class DemoTradingService extends ChangeNotifier {
         }
       }
 
+      final algoRaw = prefs.getString(_kAlgoRulesKey);
+      if (algoRaw != null && algoRaw.isNotEmpty) {
+        final List<dynamic> list = jsonDecode(algoRaw);
+        _algoRules.clear();
+        for (final item in list) {
+          _algoRules.add(DemoAlgoRule.fromMap(Map<String, dynamic>.from(item as Map)));
+        }
+      }
+
+      final procRaw = prefs.getString(_kProcessedLogIdsKey);
+      if (procRaw != null && procRaw.isNotEmpty) {
+        final List<dynamic> list = jsonDecode(procRaw);
+        _processedAlertLogIds
+          ..clear()
+          ..addAll(list.map((e) => e.toString()));
+      }
+
       _isLoaded = true;
       notifyListeners();
     } catch (e) {
@@ -88,12 +164,22 @@ class DemoTradingService extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setDouble(_kCashKey, _availableCash);
+      await prefs.setBool(_kAverageSameStockKey, _averageSameStock);
+      await prefs.setBool(_kAlgoAutoTradeKey, _algoAutoTradeEnabled);
 
       final openList = _openPositions.map((e) => e.toMap()).toList();
       await prefs.setString(_kOpenTradesKey, jsonEncode(openList));
 
       final closedList = _closedTrades.take(100).map((e) => e.toMap()).toList();
       await prefs.setString(_kClosedTradesKey, jsonEncode(closedList));
+
+      final algoList = _algoRules.map((e) => e.toMap()).toList();
+      await prefs.setString(_kAlgoRulesKey, jsonEncode(algoList));
+
+      final procList = _processedAlertLogIds.length > 400
+          ? _processedAlertLogIds.sublist(_processedAlertLogIds.length - 400)
+          : _processedAlertLogIds;
+      await prefs.setString(_kProcessedLogIdsKey, jsonEncode(procList));
       LocalStorageSync.notifyDataChanged();
     } catch (e) {
       debugPrint('Error persisting demo trading state: $e');
@@ -104,8 +190,11 @@ class DemoTradingService extends ChangeNotifier {
   Map<String, dynamic> exportState() {
     return {
       'available_cash': _availableCash,
+      'average_same_stock': _averageSameStock,
+      'algo_auto_trade_enabled': _algoAutoTradeEnabled,
       'open_positions': _openPositions.map((e) => e.toMap()).toList(),
       'closed_trades': _closedTrades.map((e) => e.toMap()).toList(),
+      'algo_rules': _algoRules.map((e) => e.toMap()).toList(),
     };
   }
 
@@ -114,6 +203,12 @@ class DemoTradingService extends ChangeNotifier {
     try {
       if (map.containsKey('available_cash')) {
         _availableCash = (map['available_cash'] as num).toDouble();
+      }
+      if (map.containsKey('average_same_stock')) {
+        _averageSameStock = map['average_same_stock'] as bool? ?? false;
+      }
+      if (map.containsKey('algo_auto_trade_enabled')) {
+        _algoAutoTradeEnabled = map['algo_auto_trade_enabled'] as bool? ?? true;
       }
       if (map.containsKey('open_positions')) {
         _openPositions.clear();
@@ -127,6 +222,13 @@ class DemoTradingService extends ChangeNotifier {
         final list = (map['closed_trades'] as List);
         for (final item in list) {
           _closedTrades.add(DemoTrade.fromMap(Map<String, dynamic>.from(item as Map)));
+        }
+      }
+      if (map.containsKey('algo_rules')) {
+        _algoRules.clear();
+        final list = (map['algo_rules'] as List);
+        for (final item in list) {
+          _algoRules.add(DemoAlgoRule.fromMap(Map<String, dynamic>.from(item as Map)));
         }
       }
       _isLoaded = true;
@@ -165,7 +267,69 @@ class DemoTradingService extends ChangeNotifier {
     }
   }
 
-  /// Execute a Demo Order with position averaging (when same side) or partial square-off (when opposite side)
+  bool _matchesOpenPosition(
+    DemoTrade p, {
+    required String symbol,
+    required String displayName,
+    required DemoAssetClass assetClass,
+    required DemoProductType productType,
+    DemoOptionType? optionType,
+    double? strikePrice,
+  }) {
+    if (p.assetClass != assetClass || p.productType != productType) return false;
+    if (assetClass == DemoAssetClass.indexOption || assetClass == DemoAssetClass.stockOption) {
+      if (p.symbol != symbol) return false;
+      if (p.optionType != optionType) return false;
+      if (p.strikePrice != null && strikePrice != null) {
+        return (p.strikePrice! - strikePrice).abs() < 0.01;
+      }
+      return p.displayName == displayName;
+    }
+    return p.symbol == symbol;
+  }
+
+  DemoTrade _closeLot(DemoTrade existing, int unitsToClose, double exitPrice) {
+    final double closedPnl = existing.isBuy
+        ? (exitPrice - existing.entryPrice) * unitsToClose
+        : (existing.entryPrice - exitPrice) * unitsToClose;
+
+    final double marginToRelease = (unitsToClose / existing.qty) * existing.marginBlocked;
+    _availableCash += (marginToRelease + closedPnl);
+    if (_availableCash < 0) _availableCash = 0.0;
+
+    final closedRecord = DemoTrade(
+      id: 'dt_${DateTime.now().microsecondsSinceEpoch}_closed',
+      symbol: existing.symbol,
+      displayName: existing.displayName,
+      assetClass: existing.assetClass,
+      tradeType: existing.tradeType,
+      productType: existing.productType,
+      optionType: existing.optionType,
+      strikePrice: existing.strikePrice,
+      expiry: existing.expiry,
+      qty: unitsToClose,
+      lots: (unitsToClose / existing.lotSize).round(),
+      lotSize: existing.lotSize,
+      entryPrice: existing.entryPrice,
+      currentLtp: exitPrice,
+      exitPrice: exitPrice,
+      status: DemoOrderStatus.closed,
+      marginBlocked: marginToRelease,
+      openedAt: existing.openedAt,
+      closedAt: DateTime.now(),
+      algoRuleId: existing.algoRuleId,
+      algoNote: existing.algoNote,
+    );
+    _closedTrades.insert(0, closedRecord);
+
+    existing.qty -= unitsToClose;
+    existing.lots = (existing.qty / existing.lotSize).round();
+    existing.marginBlocked -= marginToRelease;
+    existing.currentLtp = exitPrice;
+    return closedRecord;
+  }
+
+  /// Execute a Demo Order; averages same-side positions only when [mergeSameSide] (or [averageSameStock]) is true.
   Future<DemoTrade> executeOrder({
     required String symbol,
     required String displayName,
@@ -181,29 +345,111 @@ class DemoTradingService extends ChangeNotifier {
     required double entryPrice,
     double? targetPrice,
     double? stopLossPrice,
+    bool? mergeSameSide,
+    String? algoRuleId,
+    String? algoNote,
   }) async {
     await ensureLoaded();
+    final bool shouldAverage = mergeSameSide ?? _averageSameStock;
 
-    // Check if an existing open position matches this contract / instrument
-    final existingIdx = _openPositions.indexWhere((p) {
-      if (p.assetClass != assetClass || p.productType != productType) return false;
-      if (assetClass == DemoAssetClass.indexOption || assetClass == DemoAssetClass.stockOption) {
-        if (p.symbol != symbol) return false;
-        if (p.optionType != optionType) return false;
-        if (p.strikePrice != null && strikePrice != null) {
-          return (p.strikePrice! - strikePrice).abs() < 0.01;
-        }
-        return p.displayName == displayName;
-      } else {
-        return p.symbol == symbol;
+    // 1. Check opposite-side open positions first (FIFO partial or full square-off)
+    final oppositeIndices = <int>[];
+    for (int i = _openPositions.length - 1; i >= 0; i--) {
+      final p = _openPositions[i];
+      if (p.tradeType != tradeType &&
+          _matchesOpenPosition(
+            p,
+            symbol: symbol,
+            displayName: displayName,
+            assetClass: assetClass,
+            productType: productType,
+            optionType: optionType,
+            strikePrice: strikePrice,
+          )) {
+        oppositeIndices.add(i);
       }
-    });
+    }
 
-    if (existingIdx != -1) {
-      final existing = _openPositions[existingIdx];
+    if (oppositeIndices.isNotEmpty) {
+      int remainingQty = qty;
+      DemoTrade? lastClosed;
+      for (final idx in oppositeIndices) {
+        if (remainingQty <= 0) break;
+        final existing = _openPositions[idx];
+        final units = min(existing.qty, remainingQty);
+        lastClosed = _closeLot(existing, units, entryPrice);
+        remainingQty -= units;
+        if (existing.qty <= 0) {
+          _openPositions.removeAt(idx);
+        }
+      }
 
-      if (existing.tradeType == tradeType) {
-        // CASE A: SAME SIDE (Position Averaging)
+      if (remainingQty <= 0 && lastClosed != null) {
+        await _persistState();
+        notifyListeners();
+        return lastClosed;
+      }
+
+      // Remaining surplus opens a reverse position
+      final surplusLots = (remainingQty / lotSize).round();
+      final surplusMargin = calculateRequiredMargin(
+        assetClass: assetClass,
+        tradeType: tradeType,
+        productType: productType,
+        qty: remainingQty,
+        price: entryPrice,
+      );
+      if (_availableCash < surplusMargin) {
+        throw 'Insufficient Virtual Capital for reverse position! Required margin is ₹${surplusMargin.toStringAsFixed(2)}, but available balance is ₹${_availableCash.toStringAsFixed(2)}.';
+      }
+      _availableCash -= surplusMargin;
+      final newReverseTrade = DemoTrade(
+        id: 'dt_${DateTime.now().microsecondsSinceEpoch}_rev',
+        symbol: symbol,
+        displayName: displayName,
+        assetClass: assetClass,
+        tradeType: tradeType,
+        productType: productType,
+        optionType: optionType,
+        strikePrice: strikePrice,
+        expiry: expiry,
+        qty: remainingQty,
+        lots: surplusLots,
+        lotSize: lotSize,
+        entryPrice: entryPrice,
+        currentLtp: entryPrice,
+        status: DemoOrderStatus.open,
+        targetPrice: targetPrice,
+        stopLossPrice: stopLossPrice,
+        marginBlocked: surplusMargin,
+        openedAt: DateTime.now(),
+        algoRuleId: algoRuleId,
+        algoNote: algoNote,
+      );
+      _openPositions.insert(0, newReverseTrade);
+      await _persistState();
+      notifyListeners();
+      return newReverseTrade;
+    }
+
+    // 2. Check same-side open position (merge ONLY when shouldAverage is true)
+    if (shouldAverage) {
+      final existingIdx = _openPositions.indexWhere(
+        (p) =>
+            p.tradeType == tradeType &&
+            _matchesOpenPosition(
+              p,
+              symbol: symbol,
+              displayName: displayName,
+              assetClass: assetClass,
+              productType: productType,
+              optionType: optionType,
+              strikePrice: strikePrice,
+            ),
+      );
+
+      if (existingIdx != -1) {
+        final existing = _openPositions[existingIdx];
         final marginRequired = calculateRequiredMargin(
           assetClass: assetClass,
           tradeType: tradeType,
@@ -234,101 +480,10 @@ class DemoTradingService extends ChangeNotifier {
         await _persistState();
         notifyListeners();
         return existing;
-      } else {
-        // CASE B: OPPOSITE SIDE (Partial or Full Square-off / Position Reduction)
-        final unitsToClose = min(existing.qty, qty);
-        final double closedPnl = existing.isBuy
-            ? (entryPrice - existing.entryPrice) * unitsToClose
-            : (existing.entryPrice - entryPrice) * unitsToClose;
-
-        final double marginToRelease = (unitsToClose / existing.qty) * existing.marginBlocked;
-        _availableCash += (marginToRelease + closedPnl);
-        if (_availableCash < 0) _availableCash = 0.0;
-
-        final closedRecord = DemoTrade(
-          id: 'dt_${DateTime.now().millisecondsSinceEpoch}_closed',
-          symbol: existing.symbol,
-          displayName: existing.displayName,
-          assetClass: existing.assetClass,
-          tradeType: existing.tradeType,
-          productType: existing.productType,
-          optionType: existing.optionType,
-          strikePrice: existing.strikePrice,
-          expiry: existing.expiry,
-          qty: unitsToClose,
-          lots: (unitsToClose / existing.lotSize).round(),
-          lotSize: existing.lotSize,
-          entryPrice: existing.entryPrice,
-          currentLtp: entryPrice,
-          exitPrice: entryPrice,
-          status: DemoOrderStatus.closed,
-          marginBlocked: marginToRelease,
-          openedAt: existing.openedAt,
-          closedAt: DateTime.now(),
-        );
-        _closedTrades.insert(0, closedRecord);
-
-        existing.qty -= unitsToClose;
-        existing.lots = (existing.qty / existing.lotSize).round();
-        existing.marginBlocked -= marginToRelease;
-        existing.currentLtp = entryPrice;
-
-        if (existing.qty <= 0) {
-          _openPositions.removeAt(existingIdx);
-        }
-
-        // Check if there is remaining quantity that reverses the position into a new trade
-        final surplusQty = qty - unitsToClose;
-        if (surplusQty > 0) {
-          final surplusLots = (surplusQty / lotSize).round();
-          final surplusMargin = calculateRequiredMargin(
-            assetClass: assetClass,
-            tradeType: tradeType,
-            productType: productType,
-            qty: surplusQty,
-            price: entryPrice,
-          );
-
-          if (_availableCash < surplusMargin) {
-            throw 'Insufficient Virtual Capital for reverse position! Required margin is ₹${surplusMargin.toStringAsFixed(2)}, but available balance is ₹${_availableCash.toStringAsFixed(2)}.';
-          }
-
-          _availableCash -= surplusMargin;
-
-          final newReverseTrade = DemoTrade(
-            id: 'dt_${DateTime.now().millisecondsSinceEpoch}_rev',
-            symbol: symbol,
-            displayName: displayName,
-            assetClass: assetClass,
-            tradeType: tradeType,
-            productType: productType,
-            optionType: optionType,
-            strikePrice: strikePrice,
-            expiry: expiry,
-            qty: surplusQty,
-            lots: surplusLots,
-            lotSize: lotSize,
-            entryPrice: entryPrice,
-            currentLtp: entryPrice,
-            status: DemoOrderStatus.open,
-            targetPrice: targetPrice,
-            stopLossPrice: stopLossPrice,
-            marginBlocked: surplusMargin,
-            openedAt: DateTime.now(),
-          );
-          _openPositions.insert(0, newReverseTrade);
-          await _persistState();
-          notifyListeners();
-          return newReverseTrade;
-        }
-
-        await _persistState();
-        notifyListeners();
-        return closedRecord;
       }
     }
 
-    // CASE C: FRESH NEW POSITION
+    // 3. Fresh / separate position entry (also used when Average is OFF)
     final marginRequired = calculateRequiredMargin(
       assetClass: assetClass,
       tradeType: tradeType,
@@ -341,11 +496,10 @@ class DemoTradingService extends ChangeNotifier {
       throw 'Insufficient Virtual Capital! Required margin is ₹${marginRequired.toStringAsFixed(2)}, but available balance is ₹${_availableCash.toStringAsFixed(2)}.';
     }
 
-    // Deduct margin from available cash
     _availableCash -= marginRequired;
 
     final trade = DemoTrade(
-      id: 'dt_${DateTime.now().millisecondsSinceEpoch}_${(1000 + _openPositions.length)}',
+      id: 'dt_${DateTime.now().microsecondsSinceEpoch}_${1000 + _openPositions.length}',
       symbol: symbol,
       displayName: displayName,
       assetClass: assetClass,
@@ -364,12 +518,137 @@ class DemoTradingService extends ChangeNotifier {
       stopLossPrice: stopLossPrice,
       marginBlocked: marginRequired,
       openedAt: DateTime.now(),
+      algoRuleId: algoRuleId,
+      algoNote: algoNote,
     );
 
     _openPositions.insert(0, trade);
     await _persistState();
     notifyListeners();
     return trade;
+  }
+
+  double? _resolveExecutionPrice(AlertTriggerLog log, Map<String, double>? priceBySymbol) {
+    final sym = log.symbol.trim().toUpperCase();
+    if (priceBySymbol != null) {
+      final direct = priceBySymbol[sym] ?? priceBySymbol['$sym.NS'] ?? priceBySymbol['$sym.BO'];
+      if (direct != null && direct > 0) return direct;
+    }
+    final match = RegExp(r'\bat\s+\$?₹?([0-9]+(?:\.[0-9]+)?)\b', caseSensitive: false)
+        .firstMatch(log.title);
+    if (match != null) {
+      final parsed = double.tryParse(match.group(1)!);
+      if (parsed != null && parsed > 0) return parsed;
+    }
+    return null;
+  }
+
+  /// Processes newly fired [AlertTriggerLog] events for configured [DemoAlgoRule] auto-buy/auto-sell rules.
+  Future<int> processTriggeredAlertLogs(
+    List<AlertTriggerLog> logs, {
+    Map<String, double>? priceBySymbol,
+  }) async {
+    await ensureLoaded();
+    if (!_algoAutoTradeEnabled || _algoRules.isEmpty || logs.isEmpty) return 0;
+
+    int executedCount = 0;
+    bool stateMutated = false;
+
+    for (final log in logs) {
+      if (_processedAlertLogIds.contains(log.id)) continue;
+      final sym = log.symbol.trim().toUpperCase();
+      if (sym.isEmpty) continue;
+
+      bool handledForLog = false;
+      for (int i = 0; i < _algoRules.length; i++) {
+        final rule = _algoRules[i];
+        if (!rule.enabled || rule.symbol != sym) continue;
+
+        final isBuyTrigger = rule.buyAlertId != null && rule.buyAlertId == log.alertId;
+        final isSellTrigger = rule.sellAlertId != null && rule.sellAlertId == log.alertId;
+        if (!isBuyTrigger && !isSellTrigger) continue;
+
+        final execPrice = _resolveExecutionPrice(log, priceBySymbol);
+        if (execPrice == null || execPrice <= 0) {
+          _algoRules[i] = rule.copyWith(
+            lastActionText: 'Skipped ($sym live price unavailable)',
+            lastActionAt: DateTime.now(),
+          );
+          stateMutated = true;
+          continue;
+        }
+
+        if (isBuyTrigger) {
+          try {
+            await executeOrder(
+              symbol: sym,
+              displayName: sym,
+              assetClass: DemoAssetClass.stock,
+              tradeType: DemoTradeType.buy,
+              productType: DemoProductType.cnc,
+              qty: rule.qty,
+              lots: 1,
+              lotSize: 1,
+              entryPrice: execPrice,
+              mergeSameSide: _averageSameStock,
+              algoRuleId: rule.id,
+              algoNote: 'Auto-Buy (${rule.buyAlertLabel})',
+            );
+            _algoRules[i] = rule.copyWith(
+              totalBuys: rule.totalBuys + 1,
+              lastActionText: 'Auto-Buy ${rule.qty} @ ₹${execPrice.toStringAsFixed(2)}',
+              lastActionAt: DateTime.now(),
+            );
+            executedCount++;
+            handledForLog = true;
+            stateMutated = true;
+          } catch (err) {
+            _algoRules[i] = rule.copyWith(
+              lastActionText: 'Buy failed: $err',
+              lastActionAt: DateTime.now(),
+            );
+            stateMutated = true;
+          }
+        } else if (isSellTrigger) {
+          final matchingOpen = _openPositions
+              .where((p) => p.symbol == sym && p.isBuy)
+              .toList();
+          if (matchingOpen.isEmpty) {
+            _algoRules[i] = rule.copyWith(
+              lastActionText: 'Sell signal @ ₹${execPrice.toStringAsFixed(2)} (no open position)',
+              lastActionAt: DateTime.now(),
+            );
+            handledForLog = true;
+            stateMutated = true;
+          } else {
+            int soldQty = 0;
+            for (final pos in matchingOpen) {
+              soldQty += pos.qty;
+              await squareOffPosition(pos.id, exitLtp: execPrice);
+            }
+            _algoRules[i] = rule.copyWith(
+              totalSells: rule.totalSells + 1,
+              lastActionText: 'Auto-Sell $soldQty @ ₹${execPrice.toStringAsFixed(2)}',
+              lastActionAt: DateTime.now(),
+            );
+            executedCount++;
+            handledForLog = true;
+            stateMutated = true;
+          }
+        }
+      }
+
+      if (handledForLog || _algoRules.any((r) => r.symbol == sym)) {
+        _processedAlertLogIds.add(log.id);
+        stateMutated = true;
+      }
+    }
+
+    if (stateMutated) {
+      await _persistState();
+      notifyListeners();
+    }
+    return executedCount;
   }
 
   /// Square off (close) an open position at current market price

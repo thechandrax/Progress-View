@@ -4,16 +4,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:stock_tracker/app.dart';
+import 'package:stock_tracker/core/demo_trading/demo_trading_service.dart';
 import 'package:stock_tracker/core/indicators/technical_indicators.dart';
 import 'package:stock_tracker/core/journal/trade_journal_service.dart';
 import 'package:stock_tracker/core/notifications/technical_alert_service.dart';
 import 'package:stock_tracker/core/sync/central_server_client.dart';
 import 'package:stock_tracker/models/candle.dart';
+import 'package:stock_tracker/models/demo_trade.dart';
 import 'package:stock_tracker/models/holding_summary.dart';
 import 'package:stock_tracker/models/quote.dart';
 import 'package:stock_tracker/models/technical_alert.dart';
 import 'package:stock_tracker/screens/alerts_screen.dart';
 import 'package:stock_tracker/screens/cloud_account_screen.dart';
+import 'package:stock_tracker/screens/demo_trading_screen.dart';
 import 'package:stock_tracker/screens/screener_screen.dart';
 import 'package:stock_tracker/screens/stock_chart_screen.dart';
 import 'package:stock_tracker/screens/trade_journal_screen.dart';
@@ -1249,6 +1252,39 @@ void main() {
     await tester.pump();
     expect(find.text('Cross & Reset'), findsOneWidget);
     expect(find.text('Zero Fake Alert Guard (Candle Close)'), findsNothing);
+    expect(find.text('Custom Alert Note (Optional)'), findsNothing);
+    expect(find.text('Search NSE stock above to view live LTP, RSI & EMA.'), findsNothing);
+    expect(find.text('30 (Oversold)'), findsOneWidget);
+    expect(find.text('70 (Overbought)'), findsOneWidget);
+    expect(find.text('RSI Value'), findsOneWidget);
+
+    // Alert Type serial order: Multi Indicator -> EMA Cross -> Only RSI ...
+    final multiX = tester.getTopLeft(find.text('Multi Indicator')).dx;
+    final crossX = tester.getTopLeft(find.text('EMA Cross')).dx;
+    final rsiX = tester.getTopLeft(find.text('Only RSI')).dx;
+    expect(multiX, lessThan(crossX));
+    expect(crossX, lessThan(rsiX));
+
+    // Switch to Multi Indicator -> RSI #1, #2, #3 + EMA #1, #2, no Stock Price, no Preset/Multi-Timeframe
+    await tester.tap(find.text('Multi Indicator'));
+    await tester.pump();
+    expect(find.text('Include RSI #1'), findsOneWidget);
+    expect(find.text('Include RSI #2'), findsOneWidget);
+    expect(find.text('Include RSI #3'), findsOneWidget);
+    expect(find.text('Include EMA #1'), findsOneWidget);
+    expect(find.text('Include EMA #2'), findsOneWidget);
+    expect(find.text('Include Stock Price (Optional)'), findsNothing);
+    expect(find.textContaining('Multi-Timeframe'), findsNothing);
+    expect(find.textContaining('Preset:'), findsNothing);
+
+    // Switch to EMA Cross -> Fast EMA, Slow EMA, 50 EMA / 100 EMA checkboxes default OFF
+    await tester.tap(find.text('EMA Cross'));
+    await tester.pump();
+    expect(find.text('Fast EMA'), findsOneWidget);
+    expect(find.text('Slow EMA'), findsOneWidget);
+    expect(find.text('Fast EMA (e.g. 9)'), findsNothing);
+    expect(find.text('Price Above 50 EMA'), findsOneWidget);
+    expect(find.text('Price Above 100 EMA'), findsOneWidget);
   });
 
   testWidgets('CentralServerClient persists settings and AngelOneSettingsScreen renders Central Server card', (WidgetTester tester) async {
@@ -1487,5 +1523,118 @@ void main() {
     expect(find.text('Full Name'), findsOneWidget);
     expect(find.text('Create Account & Save to Cloud'), findsOneWidget);
     expect(find.text('What Saves Automatically in Supabase Cloud'), findsOneWidget);
+  });
+
+  testWidgets('Demo Trading Algo auto-buy/sell cycle & Average toggle (default OFF) work cleanly', (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final demo = DemoTradingService.instance;
+    await demo.resetDemoAccount();
+    await demo.setAverageSameStock(false);
+    await demo.setAlgoAutoTradeEnabled(true);
+    expect(demo.averageSameStock, isFalse);
+
+    await demo.upsertAlgoRule(
+      DemoAlgoRule(
+        id: 'algo_rel_1',
+        symbol: 'RELIANCE',
+        qty: 10,
+        buyAlertId: 'buy_rule_1',
+        buyAlertLabel: 'RELIANCE RSI < 30',
+        sellAlertId: 'sell_rule_1',
+        sellAlertLabel: 'RELIANCE RSI > 70',
+        createdAt: DateTime(2026, 12, 7, 10, 0),
+      ),
+    );
+
+    // 1. Buy triggers #1 & #2 with Average OFF -> creates 2 SEPARATE positions!
+    await demo.processTriggeredAlertLogs([
+      AlertTriggerLog(
+        id: 'log_b1',
+        alertId: 'buy_rule_1',
+        symbol: 'RELIANCE',
+        title: 'Alert on RELIANCE at 1300.00',
+        message: 'RSI 1M < 30',
+        timeframe: '1m',
+        triggeredValue: 28.0,
+        triggeredAt: DateTime(2026, 12, 7, 10, 1),
+      ),
+      AlertTriggerLog(
+        id: 'log_b2',
+        alertId: 'buy_rule_1',
+        symbol: 'RELIANCE',
+        title: 'Alert on RELIANCE at 1250.00',
+        message: 'RSI 1M < 30',
+        timeframe: '1m',
+        triggeredValue: 26.0,
+        triggeredAt: DateTime(2026, 12, 7, 10, 5),
+      ),
+    ]);
+    expect(demo.openPositions.length, 2);
+    expect(demo.openPositions[0].entryPrice, 1250.0);
+    expect(demo.openPositions[1].entryPrice, 1300.0);
+
+    // 2. Sell triggers -> closes both open positions & books P&L cleanly
+    await demo.processTriggeredAlertLogs([
+      AlertTriggerLog(
+        id: 'log_s1',
+        alertId: 'sell_rule_1',
+        symbol: 'RELIANCE',
+        title: 'Alert on RELIANCE at 1350.00',
+        message: 'RSI 1M > 70',
+        timeframe: '1m',
+        triggeredValue: 72.0,
+        triggeredAt: DateTime(2026, 12, 7, 10, 10),
+      ),
+    ]);
+    expect(demo.openPositions, isEmpty);
+    expect(demo.closedTrades.length, 2);
+
+    // 3. Buy triggers again after Sell -> re-enters cleanly!
+    // Enable Average ON -> two buys merge into 1 averaged position!
+    await demo.setAverageSameStock(true);
+    await demo.processTriggeredAlertLogs([
+      AlertTriggerLog(
+        id: 'log_b3',
+        alertId: 'buy_rule_1',
+        symbol: 'RELIANCE',
+        title: 'Alert on RELIANCE at 1400.00',
+        message: 'RSI 1M < 30',
+        timeframe: '1m',
+        triggeredValue: 29.0,
+        triggeredAt: DateTime(2026, 12, 7, 10, 15),
+      ),
+      AlertTriggerLog(
+        id: 'log_b4',
+        alertId: 'buy_rule_1',
+        symbol: 'RELIANCE',
+        title: 'Alert on RELIANCE at 1300.00',
+        message: 'RSI 1M < 30',
+        timeframe: '1m',
+        triggeredValue: 27.0,
+        triggeredAt: DateTime(2026, 12, 7, 10, 20),
+      ),
+    ]);
+    expect(demo.openPositions.length, 1);
+    expect(demo.openPositions.first.qty, 20);
+    expect(demo.openPositions.first.entryPrice, 1350.0);
+
+    // UI smoke check on DemoTradingScreen 4 tabs (Trade F&O | Positions | Algo | Analytics)
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: DemoTradingScreen()),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Demo Trading'), findsOneWidget);
+    expect(find.text('Positions (1)'), findsOneWidget);
+    expect(find.text('Algo (1)'), findsOneWidget);
+    await tester.tap(find.text('Algo (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Algo Auto-Trade (Alert -> Buy / Sell)'), findsOneWidget);
+    expect(find.text('RELIANCE (10 Qty)'), findsOneWidget);
+
+    await demo.deleteAlgoRule('algo_rel_1');
+    await demo.resetDemoAccount();
+    await demo.setAverageSameStock(false);
   });
 }

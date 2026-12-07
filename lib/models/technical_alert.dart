@@ -1,11 +1,11 @@
 import 'candle.dart';
 
 enum TechnicalAlertType {
+  combo('Multi Indicator'),
+  emaCross('EMA Cross'),
   rsi('Only RSI'),
   price('Only Price'),
-  emaPrice('Only EMA'),
-  emaCross('EMA Cross'),
-  combo('Multi Indicator');
+  emaPrice('Only EMA');
 
   final String displayName;
   const TechnicalAlertType(this.displayName);
@@ -182,6 +182,28 @@ class TechnicalAlertRule {
   final AlertCondition emaCondition;
   final bool emaIsCross;
 
+  final bool useRsi3Condition;
+  final AlertTimeframe? rsi3Timeframe;
+  final int rsi3Period;
+  final AlertCondition rsi3Condition;
+  final double rsi3Target;
+  final double rsi3TargetMax;
+
+  final bool useEma2Condition;
+  final AlertTimeframe? ema2Timeframe;
+  final int ema2Period;
+  final int ema2SlowPeriod;
+  final AlertCondition ema2Condition;
+  final bool ema2IsCross;
+
+  // Extra optional price-vs-EMA filters for EMA Cross mode (default OFF)
+  final bool useCrossEmaFilter1;
+  final int crossEmaFilter1Period;
+  final bool crossEmaFilter1Above;
+  final bool useCrossEmaFilter2;
+  final int crossEmaFilter2Period;
+  final bool crossEmaFilter2Above;
+
   // Intraday Pullback (% down vs prev close) + Armed Flag State
   final bool usePriceDownCondition;
   final double minPriceDownPct;
@@ -234,6 +256,24 @@ class TechnicalAlertRule {
     this.emaTimeframe,
     this.emaCondition = AlertCondition.greaterThan,
     this.emaIsCross = false,
+    this.useRsi3Condition = false,
+    this.rsi3Timeframe,
+    this.rsi3Period = 14,
+    this.rsi3Condition = AlertCondition.greaterThan,
+    this.rsi3Target = 60.0,
+    this.rsi3TargetMax = 85.0,
+    this.useEma2Condition = false,
+    this.ema2Timeframe,
+    this.ema2Period = 50,
+    this.ema2SlowPeriod = 200,
+    this.ema2Condition = AlertCondition.greaterThan,
+    this.ema2IsCross = false,
+    this.useCrossEmaFilter1 = false,
+    this.crossEmaFilter1Period = 50,
+    this.crossEmaFilter1Above = true,
+    this.useCrossEmaFilter2 = false,
+    this.crossEmaFilter2Period = 100,
+    this.crossEmaFilter2Above = true,
     this.usePriceDownCondition = false,
     this.minPriceDownPct = 0.0,
     this.isArmedLocked = false,
@@ -253,7 +293,9 @@ class TechnicalAlertRule {
 
   AlertTimeframe get effectiveRsiTimeframe => rsiTimeframe ?? timeframe;
   AlertTimeframe get effectiveRsi2Timeframe => rsi2Timeframe ?? AlertTimeframe.d1;
+  AlertTimeframe get effectiveRsi3Timeframe => rsi3Timeframe ?? timeframe;
   AlertTimeframe get effectiveEmaTimeframe => emaTimeframe ?? timeframe;
+  AlertTimeframe get effectiveEma2Timeframe => ema2Timeframe ?? timeframe;
 
   bool get isCrypto {
     final ex = exchange.toUpperCase();
@@ -277,7 +319,9 @@ class TechnicalAlertRule {
     final out = <AlertTimeframe>{};
     if (useRsiCondition) out.add(effectiveRsiTimeframe);
     if (useRsi2Condition) out.add(effectiveRsi2Timeframe);
+    if (useRsi3Condition) out.add(effectiveRsi3Timeframe);
     if (useEmaCondition) out.add(effectiveEmaTimeframe);
+    if (useEma2Condition) out.add(effectiveEma2Timeframe);
     if (usePriceDownCondition) out.add(AlertTimeframe.d1);
     return out;
   }
@@ -322,6 +366,24 @@ class TechnicalAlertRule {
     AlertTimeframe? emaTimeframe,
     AlertCondition? emaCondition,
     bool? emaIsCross,
+    bool? useRsi3Condition,
+    AlertTimeframe? rsi3Timeframe,
+    int? rsi3Period,
+    AlertCondition? rsi3Condition,
+    double? rsi3Target,
+    double? rsi3TargetMax,
+    bool? useEma2Condition,
+    AlertTimeframe? ema2Timeframe,
+    int? ema2Period,
+    int? ema2SlowPeriod,
+    AlertCondition? ema2Condition,
+    bool? ema2IsCross,
+    bool? useCrossEmaFilter1,
+    int? crossEmaFilter1Period,
+    bool? crossEmaFilter1Above,
+    bool? useCrossEmaFilter2,
+    int? crossEmaFilter2Period,
+    bool? crossEmaFilter2Above,
     bool? usePriceDownCondition,
     double? minPriceDownPct,
     bool? isArmedLocked,
@@ -372,6 +434,24 @@ class TechnicalAlertRule {
       emaTimeframe: emaTimeframe ?? this.emaTimeframe,
       emaCondition: emaCondition ?? this.emaCondition,
       emaIsCross: emaIsCross ?? this.emaIsCross,
+      useRsi3Condition: useRsi3Condition ?? this.useRsi3Condition,
+      rsi3Timeframe: rsi3Timeframe ?? this.rsi3Timeframe,
+      rsi3Period: rsi3Period ?? this.rsi3Period,
+      rsi3Condition: rsi3Condition ?? this.rsi3Condition,
+      rsi3Target: rsi3Target ?? this.rsi3Target,
+      rsi3TargetMax: rsi3TargetMax ?? this.rsi3TargetMax,
+      useEma2Condition: useEma2Condition ?? this.useEma2Condition,
+      ema2Timeframe: ema2Timeframe ?? this.ema2Timeframe,
+      ema2Period: ema2Period ?? this.ema2Period,
+      ema2SlowPeriod: ema2SlowPeriod ?? this.ema2SlowPeriod,
+      ema2Condition: ema2Condition ?? this.ema2Condition,
+      ema2IsCross: ema2IsCross ?? this.ema2IsCross,
+      useCrossEmaFilter1: useCrossEmaFilter1 ?? this.useCrossEmaFilter1,
+      crossEmaFilter1Period: crossEmaFilter1Period ?? this.crossEmaFilter1Period,
+      crossEmaFilter1Above: crossEmaFilter1Above ?? this.crossEmaFilter1Above,
+      useCrossEmaFilter2: useCrossEmaFilter2 ?? this.useCrossEmaFilter2,
+      crossEmaFilter2Period: crossEmaFilter2Period ?? this.crossEmaFilter2Period,
+      crossEmaFilter2Above: crossEmaFilter2Above ?? this.crossEmaFilter2Above,
       usePriceDownCondition: usePriceDownCondition ?? this.usePriceDownCondition,
       minPriceDownPct: minPriceDownPct ?? this.minPriceDownPct,
       isArmedLocked: isArmedLocked ?? this.isArmedLocked,
@@ -401,7 +481,15 @@ class TechnicalAlertRule {
       case TechnicalAlertType.emaPrice:
         return 'Price [${timeframe.label}] ${condition.label} EMA($emaPeriod)';
       case TechnicalAlertType.emaCross:
-        return 'EMA($emaPeriod) [${timeframe.label}] ${condition.label} EMA($emaSlowPeriod)';
+        final base = 'EMA($emaPeriod) [${timeframe.label}] ${condition.label} EMA($emaSlowPeriod)';
+        final filters = <String>[];
+        if (useCrossEmaFilter1) {
+          filters.add('Price ${crossEmaFilter1Above ? '>' : '<'} EMA($crossEmaFilter1Period)');
+        }
+        if (useCrossEmaFilter2) {
+          filters.add('Price ${crossEmaFilter2Above ? '>' : '<'} EMA($crossEmaFilter2Period)');
+        }
+        return filters.isEmpty ? base : '$base & ${filters.join(' & ')}';
       case TechnicalAlertType.combo:
         final parts = <String>[];
         if (usePriceCondition) {
@@ -417,6 +505,9 @@ class TechnicalAlertRule {
         if (useRsi2Condition) {
           parts.add(_formatRsiClause(rsi2Period, effectiveRsi2Timeframe, rsi2Condition, rsi2Target, rsi2TargetMax));
         }
+        if (useRsi3Condition) {
+          parts.add(_formatRsiClause(rsi3Period, effectiveRsi3Timeframe, rsi3Condition, rsi3Target, rsi3TargetMax));
+        }
         if (useEmaCondition) {
           final tfLabel = effectiveEmaTimeframe.label;
           parts.add(
@@ -425,12 +516,20 @@ class TechnicalAlertRule {
                 : 'Price [$tfLabel] ${emaCondition.label} EMA($emaPeriod)',
           );
         }
+        if (useEma2Condition) {
+          final tfLabel = effectiveEma2Timeframe.label;
+          parts.add(
+            ema2IsCross
+                ? 'EMA($ema2Period) [$tfLabel] ${ema2Condition.label} EMA($ema2SlowPeriod)'
+                : 'Price [$tfLabel] ${ema2Condition.label} EMA($ema2Period)',
+          );
+        }
         if (usePriceDownCondition) {
           parts.add(minPriceDownPct > 0
               ? 'Price Down >= ${minPriceDownPct.toStringAsFixed(1)}%'
               : 'Price Down (< Prev Close)');
         }
-        return parts.isEmpty ? 'Multi-Condition Alert' : parts.join(' AND ');
+        return parts.isEmpty ? 'Multi Indicator Alert' : parts.join(' AND ');
     }
   }
 
@@ -476,6 +575,24 @@ class TechnicalAlertRule {
       'ema_tf': effectiveEmaTimeframe.name,
       'ema_cond': emaCondition.name,
       'ema_is_cross': emaIsCross,
+      'use_rsi3_cond': useRsi3Condition,
+      'rsi3_tf': effectiveRsi3Timeframe.name,
+      'rsi3_period': rsi3Period,
+      'rsi3_cond': rsi3Condition.name,
+      'rsi3_target': rsi3Target,
+      'rsi3_target_max': rsi3TargetMax,
+      'use_ema2_cond': useEma2Condition,
+      'ema2_tf': effectiveEma2Timeframe.name,
+      'ema2_period': ema2Period,
+      'ema2_slow_period': ema2SlowPeriod,
+      'ema2_cond': ema2Condition.name,
+      'ema2_is_cross': ema2IsCross,
+      'use_cross_ema_filter_1': useCrossEmaFilter1,
+      'cross_ema_filter_1_period': crossEmaFilter1Period,
+      'cross_ema_filter_1_above': crossEmaFilter1Above,
+      'use_cross_ema_filter_2': useCrossEmaFilter2,
+      'cross_ema_filter_2_period': crossEmaFilter2Period,
+      'cross_ema_filter_2_above': crossEmaFilter2Above,
       'use_price_down': usePriceDownCondition,
       'min_price_down_pct': minPriceDownPct,
       'is_armed_locked': isArmedLocked,
@@ -570,6 +687,28 @@ class TechnicalAlertRule {
       emaTimeframe: map['ema_tf'] != null ? AlertTimeframe.fromName(map['ema_tf'].toString()) : baseTf,
       emaCondition: AlertCondition.fromName(map['ema_cond']?.toString()),
       emaIsCross: map['ema_is_cross'] as bool? ?? false,
+      useRsi3Condition: map['use_rsi3_cond'] as bool? ?? false,
+      rsi3Timeframe: map['rsi3_tf'] != null ? AlertTimeframe.fromName(map['rsi3_tf'].toString()) : baseTf,
+      rsi3Period: (map['rsi3_period'] as num?)?.toInt() ?? 14,
+      rsi3Condition: map['rsi3_cond'] != null
+          ? AlertCondition.fromName(map['rsi3_cond'].toString())
+          : AlertCondition.greaterThan,
+      rsi3Target: (map['rsi3_target'] as num?)?.toDouble() ?? 60.0,
+      rsi3TargetMax: (map['rsi3_target_max'] as num?)?.toDouble() ?? 85.0,
+      useEma2Condition: map['use_ema2_cond'] as bool? ?? false,
+      ema2Timeframe: map['ema2_tf'] != null ? AlertTimeframe.fromName(map['ema2_tf'].toString()) : baseTf,
+      ema2Period: (map['ema2_period'] as num?)?.toInt() ?? 50,
+      ema2SlowPeriod: (map['ema2_slow_period'] as num?)?.toInt() ?? 200,
+      ema2Condition: map['ema2_cond'] != null
+          ? AlertCondition.fromName(map['ema2_cond'].toString())
+          : AlertCondition.greaterThan,
+      ema2IsCross: map['ema2_is_cross'] as bool? ?? false,
+      useCrossEmaFilter1: map['use_cross_ema_filter_1'] as bool? ?? false,
+      crossEmaFilter1Period: (map['cross_ema_filter_1_period'] as num?)?.toInt() ?? 50,
+      crossEmaFilter1Above: map['cross_ema_filter_1_above'] as bool? ?? true,
+      useCrossEmaFilter2: map['use_cross_ema_filter_2'] as bool? ?? false,
+      crossEmaFilter2Period: (map['cross_ema_filter_2_period'] as num?)?.toInt() ?? 100,
+      crossEmaFilter2Above: map['cross_ema_filter_2_above'] as bool? ?? true,
       usePriceDownCondition: map['use_price_down'] as bool? ?? false,
       minPriceDownPct: (map['min_price_down_pct'] as num?)?.toDouble() ?? 0.0,
       isArmedLocked: map['is_armed_locked'] as bool? ?? false,

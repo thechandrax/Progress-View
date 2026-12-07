@@ -8,6 +8,7 @@ import '../../data/services/angel_one_service.dart';
 import '../../models/candle.dart';
 import '../../models/quote.dart';
 import '../../models/technical_alert.dart';
+import '../demo_trading/demo_trading_service.dart';
 import '../indicators/technical_indicators.dart';
 import '../sync/central_server_client.dart';
 
@@ -364,6 +365,7 @@ class TechnicalAlertService {
     merged.sort((a, b) => b.triggeredAt.compareTo(a.triggeredAt));
     await saveHistory(merged);
     unreadTriggerCount.value += fresh.length;
+    await DemoTradingService.instance.processTriggeredAlertLogs(fresh);
     return fresh.length;
   }
 
@@ -747,8 +749,26 @@ class TechnicalAlertService {
       );
       barIso = block.barIso;
       matched = block.ok;
+      final filterLabels = <String>[];
+      for (final f in [
+        (enabled: rule.useCrossEmaFilter1, period: rule.crossEmaFilter1Period, above: rule.crossEmaFilter1Above),
+        (enabled: rule.useCrossEmaFilter2, period: rule.crossEmaFilter2Period, above: rule.crossEmaFilter2Above),
+      ]) {
+        if (!f.enabled) continue;
+        final fPeriod = f.period < 2 ? 2 : f.period;
+        final fEma = TechnicalIndicators.computeEma(cList, period: fPeriod);
+        if (fEma == null || cList.isEmpty) {
+          return _EvalTargetOutcome(matched: false, nextArmedLocked: prevArmedLocked);
+        }
+        final refClose = latestPrice ?? cList.last.close;
+        final okFilter = f.above ? refClose > fEma.current : refClose < fEma.current;
+        matched = matched && okFilter;
+        stillLockedSide = stillLockedSide && okFilter;
+        filterLabels.add('Price ${f.above ? '>' : '<'} EMA($fPeriod)');
+      }
       title = alertTitle;
-      msg = formatWithCfg('EMA(${rule.emaPeriod}) ${rule.timeframe.label.toUpperCase()} ${_tvCondOp(rule.condition)} EMA(${rule.emaSlowPeriod})');
+      final baseLead = 'EMA(${rule.emaPeriod}) ${rule.timeframe.label.toUpperCase()} ${_tvCondOp(rule.condition)} EMA(${rule.emaSlowPeriod})';
+      msg = formatWithCfg(filterLabels.isEmpty ? baseLead : '$baseLead & ${filterLabels.join(' & ')}');
     } else if (rule.type == TechnicalAlertType.combo) {
       final activeChecks = <bool>[];
       final detailParts = <String>[];
@@ -833,6 +853,31 @@ class TechnicalAlertService {
         tfRecords.add((minutes: tf.minutes, barIso: block.barIso, label: tf.label));
       }
 
+      if (rule.useRsi3Condition) {
+        final tf = rule.effectiveRsi3Timeframe;
+        final cList = confirmedFor(tf);
+        if (cList == null) return _EvalTargetOutcome(matched: false, nextArmedLocked: prevArmedLocked);
+        final block = _evaluateRsiBlock(
+          candles: cList,
+          tf: tf,
+          period: rule.rsi3Period,
+          condition: rule.rsi3Condition,
+          target: rule.rsi3Target,
+          targetMax: rule.rsi3TargetMax,
+        );
+        if (block == null) return _EvalTargetOutcome(matched: false, nextArmedLocked: prevArmedLocked);
+        activeChecks.add(block.ok);
+        comboSideStates.add(_stillOnTriggeredSide(
+          condition: rule.rsi3Condition,
+          current: block.value,
+          target: rule.rsi3Target,
+          targetMax: rule.rsi3TargetMax,
+        ));
+        displayVal ??= block.value;
+        detailParts.add(block.detail);
+        tfRecords.add((minutes: tf.minutes, barIso: block.barIso, label: tf.label));
+      }
+
       if (rule.useEmaCondition) {
         final tf = rule.effectiveEmaTimeframe;
         final cList = confirmedFor(tf);
@@ -850,6 +895,31 @@ class TechnicalAlertService {
         activeChecks.add(block.ok);
         comboSideStates.add(_stillOnTriggeredSide(
           condition: rule.emaCondition,
+          current: block.value,
+          target: block.targetValue,
+        ));
+        displayVal ??= block.value;
+        detailParts.add(block.detail);
+        tfRecords.add((minutes: tf.minutes, barIso: block.barIso, label: tf.label));
+      }
+
+      if (rule.useEma2Condition) {
+        final tf = rule.effectiveEma2Timeframe;
+        final cList = confirmedFor(tf);
+        if (cList == null) return _EvalTargetOutcome(matched: false, nextArmedLocked: prevArmedLocked);
+        final block = _evaluateEmaBlock(
+          candles: cList,
+          tf: tf,
+          fastPeriod: rule.ema2Period,
+          slowPeriod: rule.ema2SlowPeriod,
+          isCross: rule.ema2IsCross,
+          condition: rule.ema2Condition,
+          currencySymbol: currSym,
+        );
+        if (block == null) return _EvalTargetOutcome(matched: false, nextArmedLocked: prevArmedLocked);
+        activeChecks.add(block.ok);
+        comboSideStates.add(_stillOnTriggeredSide(
+          condition: rule.ema2Condition,
           current: block.value,
           target: block.targetValue,
         ));
@@ -1519,6 +1589,14 @@ class TechnicalAlertService {
         history.insertAll(0, newLogs);
         await saveHistory(history);
         unreadTriggerCount.value += newLogs.length;
+        final execPrices = <String, double>{
+          for (final e in liveQuotes.entries)
+            if (e.value.ltp > 0) e.key.replaceAll('.NS', '').replaceAll('.BO', '').toUpperCase(): e.value.ltp,
+        };
+        await DemoTradingService.instance.processTriggeredAlertLogs(
+          newLogs,
+          priceBySymbol: execPrices,
+        );
       }
 
       return newLogs;
@@ -1728,6 +1806,7 @@ class TechnicalAlertService {
             history.insertAll(0, fresh);
             await saveHistory(history);
             unreadTriggerCount.value += fresh.length;
+            await DemoTradingService.instance.processTriggeredAlertLogs(fresh);
             return fresh.length;
           }
         }

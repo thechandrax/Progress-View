@@ -5,8 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/demo_trading/demo_trading_service.dart';
 import '../core/demo_trading/option_chain_engine.dart';
 import '../core/formatters/inr_formatter.dart';
+import '../core/notifications/technical_alert_service.dart';
 import '../data/nse_directory.dart';
+import '../data/price_service.dart';
 import '../models/demo_trade.dart';
+import '../models/technical_alert.dart';
 import '../providers/portfolio_providers.dart';
 import '../widgets/stock_logo_avatar.dart';
 import 'alerts_screen.dart';
@@ -59,7 +62,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     _service.ensureLoaded().then((_) {
       if (mounted) setState(() {});
     });
@@ -1143,22 +1146,33 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF0F172A),
         elevation: 0.5,
+        titleSpacing: 10,
         title: const Row(
           children: [
-            Icon(Icons.candlestick_chart_rounded, color: Color(0xFF0D9488), size: 22),
-            SizedBox(width: 8),
-            Text(
-              'Demo Trading (₹10L)',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
-                letterSpacing: -0.3,
+            Icon(Icons.candlestick_chart_rounded, color: Color(0xFF0D9488), size: 21),
+            SizedBox(width: 6),
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Demo Trading',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 17.5,
+                    letterSpacing: -0.3,
+                  ),
+                ),
               ),
             ),
           ],
         ),
         actions: [
           IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
             icon: const Icon(Icons.radar_rounded, size: 20, color: Color(0xFF4F46E5)),
             tooltip: 'Pro Multi-TF Screener',
             onPressed: () {
@@ -1169,6 +1183,9 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
             },
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
             icon: const Icon(Icons.menu_book_rounded, size: 20, color: Color(0xFF0284C7)),
             tooltip: 'Trade Journal & Stats',
             onPressed: () {
@@ -1179,16 +1196,25 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
             },
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
             icon: const Icon(Icons.add_alert_outlined, size: 20, color: Color(0xFF0D9488)),
             tooltip: 'Create Price / RSI Alert',
             onPressed: () => showCreateTechnicalAlertSheet(context, ref),
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
             icon: const Icon(Icons.refresh_rounded, size: 20),
             tooltip: 'Refresh Prices',
             onPressed: _pollQuotes,
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
             icon: const Icon(Icons.restart_alt_rounded, size: 20, color: Color(0xFFEF4444)),
             tooltip: 'Reset Demo Account',
             onPressed: _showResetConfirmation,
@@ -1200,10 +1226,12 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
           indicatorWeight: 3,
           labelColor: const Color(0xFF0D9488),
           unselectedLabelColor: const Color(0xFF64748B),
-          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+          labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
           tabs: [
             const Tab(text: 'Trade F&O'),
             Tab(text: 'Positions (${_service.openPositions.length})'),
+            Tab(text: 'Algo (${_service.algoRules.length})'),
             const Tab(text: 'Analytics'),
           ],
         ),
@@ -1220,6 +1248,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
               children: [
                 _buildWatchlistAndTradeTab(),
                 _buildOpenPositionsTab(summary),
+                _buildAlgoTradingTab(),
                 _buildAnalyticsTab(summary),
               ],
             ),
@@ -1817,70 +1846,129 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
     );
   }
 
+  Widget _buildAverageToggleCard() {
+    final avgOn = _service.averageSameStock;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: avgOn ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0)),
+      ),
+      child: Row(
+        children: [
+          Checkbox(
+            value: avgOn,
+            activeColor: const Color(0xFF0D9488),
+            onChanged: (v) => _service.setAverageSameStock(v ?? false),
+          ),
+          Expanded(
+            child: InkWell(
+              onTap: () => _service.setAverageSameStock(!avgOn),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Average Same Stock Buys',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
+                  ),
+                  Text(
+                    avgOn
+                        ? 'ON: Multiple buys on same stock combine into 1 Average Price.'
+                        : 'OFF (Default): Each buy opens a separate position card (No Averaging).',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: avgOn ? const Color(0xFF0F766E) : const Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildOpenPositionsTab(DemoTradingSummary summary) {
     final positions = _service.openPositions;
 
     if (positions.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: const [
-                  // Big Green Candle
-                  _DemoCandleWidget(
-                    bodyHeight: 40,
-                    wickTop: 10,
-                    wickBottom: 10,
-                    width: 14,
-                    color: Color(0xFF10B981),
-                  ),
-                  SizedBox(width: 8),
-                  // Small Red Candle
-                  _DemoCandleWidget(
-                    bodyHeight: 24,
-                    wickTop: 7,
-                    wickBottom: 7,
-                    width: 12,
-                    color: Color(0xFFEF4444),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'No Open Demo Positions',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF334155)),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Switch to "Trade F&O" to place your first trade!',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-              ),
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF0D9488),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      return ListView(
+        padding: const EdgeInsets.all(14),
+        children: [
+          _buildAverageToggleCard(),
+          const SizedBox(height: 36),
+          Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _DemoCandleWidget(
+                      bodyHeight: 40,
+                      wickTop: 10,
+                      wickBottom: 10,
+                      width: 14,
+                      color: Color(0xFF10B981),
+                    ),
+                    SizedBox(width: 8),
+                    _DemoCandleWidget(
+                      bodyHeight: 24,
+                      wickTop: 7,
+                      wickBottom: 7,
+                      width: 12,
+                      color: Color(0xFFEF4444),
+                    ),
+                  ],
                 ),
-                icon: const Icon(Icons.add_shopping_cart, size: 17),
-                onPressed: () => _tabController.animateTo(0),
-                label: const Text('Explore Trade Market', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
-              ),
-            ],
+                const SizedBox(height: 16),
+                const Text(
+                  'No Open Demo Positions',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF334155)),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Trade manually or configure Algo Auto-Buy in the Algo tab!',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                ),
+                const SizedBox(height: 18),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF0D9488),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      icon: const Icon(Icons.add_shopping_cart, size: 17),
+                      onPressed: () => _tabController.animateTo(0),
+                      label: const Text('Explore Trade Market', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                    ),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      icon: const Icon(Icons.auto_mode_rounded, size: 17, color: Color(0xFF0D9488)),
+                      onPressed: () => _tabController.animateTo(2),
+                      label: const Text('Setup Algo', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
       );
     }
 
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        _buildAverageToggleCard(),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -1916,38 +2004,59 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: trade.isBuy ? const Color(0xFF0D9488) : const Color(0xFFDC2626),
-                              borderRadius: BorderRadius.circular(4),
+                      Flexible(
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: trade.isBuy ? const Color(0xFF0D9488) : const Color(0xFFDC2626),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                trade.tradeType.name.toUpperCase(),
+                                style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
+                              ),
                             ),
-                            child: Text(
-                              trade.tradeType.name.toUpperCase(),
-                              style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
+                            const SizedBox(width: 5),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                trade.productType.name.toUpperCase(),
+                                style: const TextStyle(color: Color(0xFF475569), fontSize: 9, fontWeight: FontWeight.bold),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 5),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF1F5F9),
-                              borderRadius: BorderRadius.circular(4),
+                            if (trade.algoRuleId != null) ...[
+                              const SizedBox(width: 5),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEEF2FF),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Text(
+                                  'ALGO',
+                                  style: TextStyle(color: Color(0xFF4F46E5), fontSize: 9, fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: 7),
+                            Flexible(
+                              child: Text(
+                                trade.displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                              ),
                             ),
-                            child: Text(
-                              trade.productType.name.toUpperCase(),
-                              style: const TextStyle(color: Color(0xFF475569), fontSize: 9, fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                          const SizedBox(width: 7),
-                          Text(
-                            trade.displayName,
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 6),
                       Text(
                         '${isProfit ? '+' : ''}${formatInr(trade.unrealizedPnl)}',
                         style: TextStyle(
@@ -2001,6 +2110,467 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
           );
         }),
       ],
+    );
+  }
+
+  Widget _buildAlgoTradingTab() {
+    final rules = _service.algoRules;
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Column(
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                activeThumbColor: const Color(0xFF0D9488),
+                title: const Text(
+                  'Algo Auto-Trade (Alert -> Buy / Sell)',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
+                ),
+                subtitle: const Text(
+                  'Automatically executes Demo Buy or Sell when your linked Alert fires, and cycles cleanly on next trigger.',
+                  style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                ),
+                value: _service.algoAutoTradeEnabled,
+                onChanged: (v) => _service.setAlgoAutoTradeEnabled(v),
+              ),
+              const Divider(height: 12),
+              Row(
+                children: [
+                  Checkbox(
+                    value: _service.averageSameStock,
+                    activeColor: const Color(0xFF0D9488),
+                    onChanged: (v) => _service.setAverageSameStock(v ?? false),
+                  ),
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => _service.setAverageSameStock(!_service.averageSameStock),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Average Stock on Multiple Buys',
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF0F172A)),
+                          ),
+                          Text(
+                            _service.averageSameStock
+                                ? 'Ticked: Combines repeat buys into one averaged position.'
+                                : 'Unticked (Default): Keeps each buy separate without averaging.',
+                            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF0D9488),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                  label: const Text(
+                    'Add Algo Stock Rule',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                  onPressed: () => _showAddOrEditAlgoRuleSheet(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (rules.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: const Column(
+              children: [
+                Icon(Icons.auto_mode_rounded, size: 34, color: Color(0xFF0D9488)),
+                SizedBox(height: 8),
+                Text(
+                  'No Algo Rules Configured',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                ),
+                SizedBox(height: 4),
+                Text(
+                  'Add a stock and link Buy & Sell Alerts above. Whenever the Buy Alert triggers, Demo Trading buys automatically; when the Sell Alert triggers, it sells cleanly and waits for the next Buy signal.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                ),
+              ],
+            ),
+          )
+        else
+          ...rules.map((r) {
+            return Card(
+              margin: const EdgeInsets.only(bottom: 10),
+              color: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        StockLogoAvatar(symbol: r.symbol, size: 32),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${r.symbol} (${r.qty} Qty)',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                              ),
+                              Text(
+                                'Buys: ${r.totalBuys} • Sells: ${r.totalSells}',
+                                style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: r.enabled,
+                          activeThumbColor: const Color(0xFF0D9488),
+                          onChanged: (v) => _service.toggleAlgoRule(r.id, v),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 14),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFDCFCE7),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: const Text(
+                            'AUTO BUY',
+                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF15803D)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            r.buyAlertLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEE2E2),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: const Text(
+                            'AUTO SELL',
+                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFB91C1C)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            r.sellAlertLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (r.lastActionText != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Last: ${r.lastActionText}',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF0F766E)),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                            icon: const Icon(Icons.edit_outlined, size: 15),
+                            label: const Text('Edit', style: TextStyle(fontSize: 12)),
+                            onPressed: () => _showAddOrEditAlgoRuleSheet(existing: r),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(42, 36),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            foregroundColor: const Color(0xFFDC2626),
+                            backgroundColor: const Color(0xFFFEF2F2),
+                            side: const BorderSide(color: Color(0xFFFECACA)),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          onPressed: () => _service.deleteAlgoRule(r.id),
+                          child: const Icon(Icons.delete_outline, size: 18, color: Color(0xFFDC2626)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  Future<void> _showAddOrEditAlgoRuleSheet({DemoAlgoRule? existing}) async {
+    final alerts = await TechnicalAlertService.instance.getAlerts();
+    if (!mounted) return;
+
+    final symCtrl = TextEditingController(text: existing?.symbol ?? '');
+    final qtyCtrl = TextEditingController(text: '${existing?.qty ?? 10}');
+    String? buyAlertId = existing?.buyAlertId;
+    String? sellAlertId = existing?.sellAlertId;
+
+    String alertLabel(TechnicalAlertRule a) {
+      final target = a.isGroupRule ? (a.groupName ?? 'Group') : a.symbol;
+      return '$target • ${a.summaryDescription}';
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            final q = symCtrl.text.trim().toUpperCase();
+            final matches = q.isEmpty
+                ? <NseMasterStock>[]
+                : [
+                    ...HybridIndianPriceService.popularCryptoList
+                        .where((c) => c['symbol']!.contains(q) || c['name']!.toUpperCase().contains(q))
+                        .map((c) => NseMasterStock(c['symbol']!, c['name']!, '')),
+                    ...HybridIndianPriceService.popularUsStocksList
+                        .where((u) => u['symbol']!.contains(q) || u['name']!.toUpperCase().contains(q))
+                        .map((u) => NseMasterStock(u['symbol']!, u['name']!, '')),
+                    ...kAllNseStocks
+                        .where((s) => s.symbol.contains(q) || s.name.toUpperCase().contains(q)),
+                  ].take(5).toList();
+
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                16,
+                18,
+                16 + MediaQuery.of(ctx).viewInsets.bottom,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          existing != null ? 'Edit Algo Stock Rule' : 'Add Algo Stock Rule',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 20),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: symCtrl,
+                      textCapitalization: TextCapitalization.characters,
+                      onChanged: (_) => setModalState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Stock / Symbol (e.g. RELIANCE, BTCUSDT)',
+                        prefixIcon: const Icon(Icons.search, color: Color(0xFF0D9488)),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                    if (matches.isNotEmpty && !matches.any((m) => m.symbol == q))
+                      Container(
+                        margin: const EdgeInsets.only(top: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Column(
+                          children: matches.map((s) {
+                            return ListTile(
+                              dense: true,
+                              title: Text(s.symbol, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                              subtitle: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
+                              onTap: () {
+                                symCtrl.text = s.symbol;
+                                setModalState(() {});
+                              },
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: qtyCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: 'Order Quantity per Auto-Buy',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String?>(
+                      initialValue: alerts.any((a) => a.id == buyAlertId) ? buyAlertId : null,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: 'Auto-BUY When Alert Triggers',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('None (No Auto Buy)', style: TextStyle(fontSize: 12.5)),
+                        ),
+                        ...alerts.map(
+                          (a) => DropdownMenuItem<String?>(
+                            value: a.id,
+                            child: Text(
+                              alertLabel(a),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        ),
+                      ],
+                      onChanged: (v) => setModalState(() => buyAlertId = v),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String?>(
+                      initialValue: alerts.any((a) => a.id == sellAlertId) ? sellAlertId : null,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: 'Auto-SELL When Alert Triggers',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('None (Manual Exit)', style: TextStyle(fontSize: 12.5)),
+                        ),
+                        ...alerts.map(
+                          (a) => DropdownMenuItem<String?>(
+                            value: a.id,
+                            child: Text(
+                              alertLabel(a),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        ),
+                      ],
+                      onChanged: (v) => setModalState(() => sellAlertId = v),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF0D9488),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      icon: const Icon(Icons.save_rounded, size: 18),
+                      label: const Text('Save Algo Rule', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                      onPressed: () async {
+                        final cleanSym = symCtrl.text
+                            .trim()
+                            .toUpperCase()
+                            .replaceAll('.NS', '')
+                            .replaceAll('.BO', '');
+                        if (cleanSym.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Please enter a valid stock symbol.')),
+                          );
+                          return;
+                        }
+                        if (buyAlertId == null && sellAlertId == null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Select at least a Buy Alert or Sell Alert trigger.')),
+                          );
+                          return;
+                        }
+                        final qtyVal = (int.tryParse(qtyCtrl.text.trim()) ?? 10).clamp(1, 1000000);
+                        final buyRule = alerts.where((a) => a.id == buyAlertId).firstOrNull;
+                        final sellRule = alerts.where((a) => a.id == sellAlertId).firstOrNull;
+                        final rule = DemoAlgoRule(
+                          id: existing?.id ?? 'algo_${DateTime.now().microsecondsSinceEpoch}',
+                          symbol: cleanSym,
+                          qty: qtyVal,
+                          buyAlertId: buyAlertId,
+                          buyAlertLabel: buyRule != null ? alertLabel(buyRule) : 'None',
+                          sellAlertId: sellAlertId,
+                          sellAlertLabel: sellRule != null ? alertLabel(sellRule) : 'None',
+                          enabled: existing?.enabled ?? true,
+                          totalBuys: existing?.totalBuys ?? 0,
+                          totalSells: existing?.totalSells ?? 0,
+                          lastActionText: existing?.lastActionText,
+                          lastActionAt: existing?.lastActionAt,
+                          createdAt: existing?.createdAt ?? DateTime.now(),
+                        );
+                        await _service.upsertAlgoRule(rule);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 

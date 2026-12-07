@@ -682,19 +682,26 @@ Future<void> showCreateTechnicalAlertSheet(
   final rsi2PeriodCtrl = TextEditingController(
     text: '${existingRule?.rsi2Period ?? 14}',
   );
+  final rsi3PeriodCtrl = TextEditingController(
+    text: '${existingRule?.rsi3Period ?? 14}',
+  );
   final emaFastCtrl = TextEditingController(
     text: '${existingRule?.emaPeriod ?? 20}',
   );
   final emaSlowCtrl = TextEditingController(
     text: '${existingRule?.emaSlowPeriod ?? 50}',
   );
-  final noteCtrl = TextEditingController(
-    text: existingRule?.note ?? '',
+  final ema2FastCtrl = TextEditingController(
+    text: '${existingRule?.ema2Period ?? 50}',
   );
-  final comboPriceCtrl = TextEditingController(
-    text: existingRule != null && existingRule.priceTarget > 0
-        ? existingRule.priceTarget.toStringAsFixed(2)
-        : '',
+  final ema2SlowCtrl = TextEditingController(
+    text: '${existingRule?.ema2SlowPeriod ?? 200}',
+  );
+  final crossEmaFilter1Ctrl = TextEditingController(
+    text: '${existingRule?.crossEmaFilter1Period ?? 50}',
+  );
+  final crossEmaFilter2Ctrl = TextEditingController(
+    text: '${existingRule?.crossEmaFilter2Period ?? 100}',
   );
   final comboRsiCtrl = TextEditingController(
     text: existingRule != null ? existingRule.rsiTarget.toStringAsFixed(1) : '30',
@@ -707,6 +714,12 @@ Future<void> showCreateTechnicalAlertSheet(
   );
   final comboRsi2MaxCtrl = TextEditingController(
     text: existingRule != null ? existingRule.rsi2TargetMax.toStringAsFixed(1) : '85',
+  );
+  final comboRsi3Ctrl = TextEditingController(
+    text: existingRule != null ? existingRule.rsi3Target.toStringAsFixed(1) : '60',
+  );
+  final comboRsi3MaxCtrl = TextEditingController(
+    text: existingRule != null ? existingRule.rsi3TargetMax.toStringAsFixed(1) : '85',
   );
   final rsiResetBelowCtrl = TextEditingController(
     text: (existingRule?.rsiResetBelow ??
@@ -729,8 +742,6 @@ Future<void> showCreateTechnicalAlertSheet(
   AlertCondition selectedCondition = existingRule?.condition ?? AlertCondition.crossingDown;
   AlertFrequency selectedFrequency = existingRule?.frequency ?? AlertFrequency.crossAndReset;
 
-  bool comboUsePrice = existingRule?.usePriceCondition ?? false;
-  AlertCondition comboPriceCond = existingRule?.priceCondition ?? AlertCondition.lessThan;
   bool comboUsePriceDown = existingRule?.usePriceDownCondition ?? false;
 
   bool comboUseRsi = existingRule?.useRsiCondition ?? true;
@@ -741,10 +752,24 @@ Future<void> showCreateTechnicalAlertSheet(
   AlertTimeframe comboRsi2Tf = existingRule?.effectiveRsi2Timeframe ?? AlertTimeframe.d1;
   AlertCondition comboRsi2Cond = existingRule?.rsi2Condition ?? AlertCondition.greaterThan;
 
+  bool comboUseRsi3 = existingRule?.useRsi3Condition ?? false;
+  AlertTimeframe comboRsi3Tf = existingRule?.effectiveRsi3Timeframe ?? AlertTimeframe.m5;
+  AlertCondition comboRsi3Cond = existingRule?.rsi3Condition ?? AlertCondition.greaterThan;
+
   bool comboUseEma = existingRule?.useEmaCondition ?? true;
   AlertTimeframe comboEmaTf = existingRule?.effectiveEmaTimeframe ?? AlertTimeframe.m3;
   AlertCondition comboEmaCond = existingRule?.emaCondition ?? AlertCondition.greaterThan;
   bool comboEmaIsCross = existingRule?.emaIsCross ?? false;
+
+  bool comboUseEma2 = existingRule?.useEma2Condition ?? false;
+  AlertTimeframe comboEma2Tf = existingRule?.effectiveEma2Timeframe ?? AlertTimeframe.d1;
+  AlertCondition comboEma2Cond = existingRule?.ema2Condition ?? AlertCondition.greaterThan;
+  bool comboEma2IsCross = existingRule?.ema2IsCross ?? false;
+
+  bool useCrossEmaFilter1 = existingRule?.useCrossEmaFilter1 ?? false;
+  bool crossEmaFilter1Above = existingRule?.crossEmaFilter1Above ?? true;
+  bool useCrossEmaFilter2 = existingRule?.useCrossEmaFilter2 ?? false;
+  bool crossEmaFilter2Above = existingRule?.crossEmaFilter2Above ?? true;
 
   bool isLoadingPreview = false;
   double? previewLtp;
@@ -834,8 +859,10 @@ Future<void> showCreateTechnicalAlertSheet(
               }) {
                 return DropdownButtonFormField<AlertTimeframe>(
                   initialValue: value,
+                  isExpanded: true,
                   decoration: InputDecoration(
                     isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                     border: const OutlineInputBorder(),
                     labelText: label,
                   ),
@@ -858,15 +885,22 @@ Future<void> showCreateTechnicalAlertSheet(
               }) {
                 return DropdownButtonFormField<AlertCondition>(
                   initialValue: value,
+                  isExpanded: true,
                   decoration: InputDecoration(
                     isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                     border: const OutlineInputBorder(),
                     labelText: label,
                   ),
                   items: AlertCondition.values
                       .map((c) => DropdownMenuItem(
                             value: c,
-                            child: Text(c.label, style: const TextStyle(fontSize: 11.5)),
+                            child: Text(
+                              c.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
                           ))
                       .toList(),
                   onChanged: (v) {
@@ -1169,77 +1203,70 @@ Future<void> showCreateTechnicalAlertSheet(
                                 }).toList(),
                               ),
                             ),
-                          const SizedBox(height: 10),
-                          // Live Preview Strip
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF0FDFA),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: const Color(0xFF99F6E4)),
+                          if (isLoadingPreview || symbolCtrl.text.trim().isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            // Live Preview Strip (shown only while loading or once a stock is entered)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF0FDFA),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: const Color(0xFF99F6E4)),
+                              ),
+                              child: isLoadingPreview
+                                  ? const Row(
+                                      children: [
+                                        SizedBox(
+                                          width: 15,
+                                          height: 15,
+                                          child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0D9488)),
+                                        ),
+                                        SizedBox(width: 10),
+                                        Text(
+                                          'Fetching live candles...',
+                                          style: TextStyle(fontSize: 12, color: Color(0xFF0F766E), fontWeight: FontWeight.w600),
+                                        ),
+                                      ],
+                                    )
+                                  : Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Text(
+                                              symbolCtrl.text.trim().toUpperCase(),
+                                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F766E)),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              '(${selectedTf.label} • ${previewSource ?? (selectedMarket == 'CRYPTO' ? 'Binance' : (selectedMarket == 'US' ? 'US Market' : 'SmartAPI'))})',
+                                              style: const TextStyle(fontSize: 11, color: Color(0xFF0F766E)),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Wrap(
+                                          spacing: 12,
+                                          runSpacing: 4,
+                                          children: [
+                                            Text(
+                                              'LTP: ${previewLtp != null ? '$activeCurrSym${previewLtp!.toStringAsFixed(2)}' : '--'}',
+                                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                            ),
+                                            Text(
+                                              'RSI(${int.tryParse(rsiPeriodCtrl.text) ?? 14}): ${previewRsi != null ? previewRsi!.toStringAsFixed(2) : '--'}',
+                                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF4338CA)),
+                                            ),
+                                            Text(
+                                              'EMA(${int.tryParse(emaFastCtrl.text) ?? 20}): ${previewEma != null ? '$activeCurrSym${previewEma!.toStringAsFixed(2)}' : '--'}',
+                                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
                             ),
-                            child: isLoadingPreview
-                                ? const Row(
-                                    children: [
-                                      SizedBox(
-                                        width: 15,
-                                        height: 15,
-                                        child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0D9488)),
-                                      ),
-                                      SizedBox(width: 10),
-                                      Text(
-                                        'Fetching live candles...',
-                                        style: TextStyle(fontSize: 12, color: Color(0xFF0F766E), fontWeight: FontWeight.w600),
-                                      ),
-                                    ],
-                                  )
-                                : (symbolCtrl.text.trim().isEmpty
-                                    ? Text(
-                                        selectedMarket == 'CRYPTO'
-                                            ? 'Search BTC or crypto pair above to view live LTP, RSI & EMA.'
-                                            : (selectedMarket == 'US'
-                                                ? 'Search US stock above to view live LTP, RSI & EMA.'
-                                                : 'Search NSE stock above to view live LTP, RSI & EMA.'),
-                                        style: const TextStyle(fontSize: 12, color: Color(0xFF0F766E), fontWeight: FontWeight.w600),
-                                      )
-                                    : Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Text(
-                                                symbolCtrl.text.trim().toUpperCase(),
-                                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F766E)),
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Text(
-                                                '(${selectedTf.label} • ${previewSource ?? (selectedMarket == 'CRYPTO' ? 'Binance' : (selectedMarket == 'US' ? 'US Market' : 'SmartAPI'))})',
-                                                style: const TextStyle(fontSize: 11, color: Color(0xFF0F766E)),
-                                              ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Wrap(
-                                            spacing: 12,
-                                            runSpacing: 4,
-                                            children: [
-                                              Text(
-                                                'LTP: ${previewLtp != null ? '$activeCurrSym${previewLtp!.toStringAsFixed(2)}' : '--'}',
-                                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                                              ),
-                                              Text(
-                                                'RSI(${int.tryParse(rsiPeriodCtrl.text) ?? 14}): ${previewRsi != null ? previewRsi!.toStringAsFixed(2) : '--'}',
-                                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF4338CA)),
-                                              ),
-                                              Text(
-                                                'EMA(${int.tryParse(emaFastCtrl.text) ?? 20}): ${previewEma != null ? '$activeCurrSym${previewEma!.toStringAsFixed(2)}' : '--'}',
-                                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                      )),
-                          ),
+                          ],
                         ],
 
                         const SizedBox(height: 14),
@@ -1374,352 +1401,230 @@ Future<void> showCreateTechnicalAlertSheet(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  'Multi-Timeframe Combo (ALL checked must match)',
-                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF0F766E)),
-                                ),
-                                const SizedBox(height: 6),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 4,
-                                  children: [
-                                    ActionChip(
-                                      backgroundColor: const Color(0xFFEEF2FF),
-                                      avatar: const Icon(Icons.auto_awesome_rounded, size: 15, color: Color(0xFF4F46E5)),
-                                      label: const Text(
-                                        'Preset: 3m RSI 30 + 1D RSI 60 + EMA 9/21',
-                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF3730A3)),
-                                      ),
-                                      onPressed: () {
-                                        setModalState(() {
-                                          comboUsePrice = false;
-                                          comboUsePriceDown = false;
-                                          comboUseRsi = true;
-                                          comboRsiTf = AlertTimeframe.m3;
-                                          rsiPeriodCtrl.text = '14';
-                                          comboRsiCond = AlertCondition.crossingUp;
-                                          comboRsiCtrl.text = '30';
-
-                                          comboUseRsi2 = true;
-                                          comboRsi2Tf = AlertTimeframe.d1;
-                                          rsi2PeriodCtrl.text = '14';
-                                          comboRsi2Cond = AlertCondition.greaterThan;
-                                          comboRsi2Ctrl.text = '60';
-
-                                          comboUseEma = true;
-                                          comboEmaTf = AlertTimeframe.m3;
-                                          comboEmaIsCross = true;
-                                          emaFastCtrl.text = '9';
-                                          emaSlowCtrl.text = '21';
-                                          comboEmaCond = AlertCondition.greaterThan;
-                                        });
-                                      },
-                                    ),
-                                    ActionChip(
-                                      backgroundColor: const Color(0xFFCCFBF1),
-                                      avatar: const Icon(Icons.bolt_rounded, size: 15, color: Color(0xFF0F766E)),
-                                      label: const Text(
-                                        'Pine Trigger Band (3m ↑45 + 1D 72–85 + Down)',
-                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
-                                      ),
-                                      onPressed: () {
-                                        setModalState(() {
-                                          comboUsePrice = false;
-                                          comboUsePriceDown = true;
-                                          minPriceDownCtrl.text = '0.0';
-
-                                          comboUseRsi = true;
-                                          comboRsiTf = AlertTimeframe.m3;
-                                          rsiPeriodCtrl.text = '14';
-                                          comboRsiCond = AlertCondition.crossingUp;
-                                          comboRsiCtrl.text = '45';
-
-                                          comboUseRsi2 = true;
-                                          comboRsi2Tf = AlertTimeframe.d1;
-                                          rsi2PeriodCtrl.text = '14';
-                                          comboRsi2Cond = AlertCondition.between;
-                                          comboRsi2Ctrl.text = '72';
-                                          comboRsi2MaxCtrl.text = '85';
-
-                                          comboUseEma = false;
-                                          selectedFrequency = AlertFrequency.crossAndReset;
-                                          rsiResetBelowCtrl.text = '45';
-                                        });
-                                      },
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-
-                                // 1. RSI Condition #1 (with custom Timeframe)
-                                CheckboxListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  activeColor: const Color(0xFF0D9488),
-                                  title: const Text('Include RSI #1', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                  value: comboUseRsi,
-                                  onChanged: (v) => setModalState(() => comboUseRsi = v ?? false),
-                                ),
-                                if (comboUseRsi) ...[
-                                  Row(
-                                    children: [
-                                      SizedBox(
-                                        width: 82,
-                                        child: buildTfDropdown(
-                                          value: comboRsiTf,
-                                          label: 'TF',
-                                          onChanged: (v) => setModalState(() => comboRsiTf = v),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Expanded(
-                                        child: buildCondDropdown(
-                                          value: comboRsiCond,
-                                          label: 'RSI Rule',
-                                          onChanged: (v) => setModalState(() => comboRsiCond = v),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      SizedBox(
-                                        width: comboRsiCond == AlertCondition.between ? 58 : 70,
-                                        child: TextField(
-                                          controller: comboRsiCtrl,
-                                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                          decoration: InputDecoration(
-                                            isDense: true,
-                                            border: const OutlineInputBorder(),
-                                            labelText: comboRsiCond == AlertCondition.between ? 'Min' : 'Val',
-                                          ),
-                                        ),
-                                      ),
-                                      if (comboRsiCond == AlertCondition.between) ...[
-                                        const SizedBox(width: 4),
-                                        SizedBox(
-                                          width: 58,
-                                          child: TextField(
-                                            controller: comboRsiMaxCtrl,
-                                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                            decoration: const InputDecoration(
-                                              isDense: true,
-                                              border: OutlineInputBorder(),
-                                              labelText: 'Max',
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
+                                for (final rsiItem in [
+                                  (
+                                    title: 'Include RSI #1',
+                                    enabled: comboUseRsi,
+                                    onToggle: (bool v) => setModalState(() => comboUseRsi = v),
+                                    tf: comboRsiTf,
+                                    onTf: (AlertTimeframe v) => setModalState(() => comboRsiTf = v),
+                                    cond: comboRsiCond,
+                                    onCond: (AlertCondition v) => setModalState(() => comboRsiCond = v),
+                                    ruleLabel: 'RSI Rule',
+                                    periodCtrl: rsiPeriodCtrl,
+                                    periodLabel: 'RSI Period',
+                                    valCtrl: comboRsiCtrl,
+                                    maxCtrl: comboRsiMaxCtrl,
+                                    checkColor: const Color(0xFF0D9488),
                                   ),
-                                  const SizedBox(height: 6),
-                                  SizedBox(
-                                    width: 110,
-                                    child: TextField(
-                                      controller: rsiPeriodCtrl,
-                                      keyboardType: TextInputType.number,
-                                      decoration: const InputDecoration(
-                                        isDense: true,
-                                        border: OutlineInputBorder(),
-                                        labelText: 'RSI Period',
-                                      ),
-                                    ),
+                                  (
+                                    title: 'Include RSI #2',
+                                    enabled: comboUseRsi2,
+                                    onToggle: (bool v) => setModalState(() => comboUseRsi2 = v),
+                                    tf: comboRsi2Tf,
+                                    onTf: (AlertTimeframe v) => setModalState(() => comboRsi2Tf = v),
+                                    cond: comboRsi2Cond,
+                                    onCond: (AlertCondition v) => setModalState(() => comboRsi2Cond = v),
+                                    ruleLabel: 'RSI #2 Rule',
+                                    periodCtrl: rsi2PeriodCtrl,
+                                    periodLabel: 'RSI #2 Period',
+                                    valCtrl: comboRsi2Ctrl,
+                                    maxCtrl: comboRsi2MaxCtrl,
+                                    checkColor: const Color(0xFF4F46E5),
                                   ),
-                                  const SizedBox(height: 8),
-                                ],
-
-                                const Divider(height: 10),
-
-                                // 2. RSI Condition #2 (Multi-Timeframe e.g. 1D RSI >= 60 or 72-85)
-                                CheckboxListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  activeColor: const Color(0xFF4F46E5),
-                                  title: const Text('Include RSI #2 (Multi-Timeframe)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                  value: comboUseRsi2,
-                                  onChanged: (v) => setModalState(() => comboUseRsi2 = v ?? false),
-                                ),
-                                if (comboUseRsi2) ...[
-                                  Row(
-                                    children: [
-                                      SizedBox(
-                                        width: 82,
-                                        child: buildTfDropdown(
-                                          value: comboRsi2Tf,
-                                          label: 'TF',
-                                          onChanged: (v) => setModalState(() => comboRsi2Tf = v),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Expanded(
-                                        child: buildCondDropdown(
-                                          value: comboRsi2Cond,
-                                          label: 'RSI #2 Rule',
-                                          onChanged: (v) => setModalState(() => comboRsi2Cond = v),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      SizedBox(
-                                        width: comboRsi2Cond == AlertCondition.between ? 58 : 70,
-                                        child: TextField(
-                                          controller: comboRsi2Ctrl,
-                                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                          decoration: InputDecoration(
-                                            isDense: true,
-                                            border: const OutlineInputBorder(),
-                                            labelText: comboRsi2Cond == AlertCondition.between ? 'Min' : 'Val',
-                                          ),
-                                        ),
-                                      ),
-                                      if (comboRsi2Cond == AlertCondition.between) ...[
-                                        const SizedBox(width: 4),
-                                        SizedBox(
-                                          width: 58,
-                                          child: TextField(
-                                            controller: comboRsi2MaxCtrl,
-                                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                            decoration: const InputDecoration(
-                                              isDense: true,
-                                              border: OutlineInputBorder(),
-                                              labelText: 'Max',
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
+                                  (
+                                    title: 'Include RSI #3',
+                                    enabled: comboUseRsi3,
+                                    onToggle: (bool v) => setModalState(() => comboUseRsi3 = v),
+                                    tf: comboRsi3Tf,
+                                    onTf: (AlertTimeframe v) => setModalState(() => comboRsi3Tf = v),
+                                    cond: comboRsi3Cond,
+                                    onCond: (AlertCondition v) => setModalState(() => comboRsi3Cond = v),
+                                    ruleLabel: 'RSI #3 Rule',
+                                    periodCtrl: rsi3PeriodCtrl,
+                                    periodLabel: 'RSI #3 Period',
+                                    valCtrl: comboRsi3Ctrl,
+                                    maxCtrl: comboRsi3MaxCtrl,
+                                    checkColor: const Color(0xFF0284C7),
                                   ),
-                                  const SizedBox(height: 6),
-                                  SizedBox(
-                                    width: 110,
-                                    child: TextField(
-                                      controller: rsi2PeriodCtrl,
-                                      keyboardType: TextInputType.number,
-                                      decoration: const InputDecoration(
-                                        isDense: true,
-                                        border: OutlineInputBorder(),
-                                        labelText: 'RSI #2 Period',
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                ],
-
-                                const Divider(height: 10),
-
-                                // 3. EMA Condition (with custom Timeframe)
-                                CheckboxListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  activeColor: const Color(0xFF0D9488),
-                                  title: const Text('Include EMA Condition', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                  value: comboUseEma,
-                                  onChanged: (v) => setModalState(() => comboUseEma = v ?? false),
-                                ),
-                                if (comboUseEma) ...[
-                                  SwitchListTile(
+                                ]) ...[
+                                  CheckboxListTile(
                                     dense: true,
                                     contentPadding: EdgeInsets.zero,
-                                    activeThumbColor: const Color(0xFF0D9488),
-                                    title: const Text('Compare Fast vs Slow EMA (e.g. 9 vs 21)', style: TextStyle(fontSize: 12)),
-                                    value: comboEmaIsCross,
-                                    onChanged: (v) => setModalState(() => comboEmaIsCross = v),
+                                    activeColor: rsiItem.checkColor,
+                                    title: Text(rsiItem.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                    value: rsiItem.enabled,
+                                    onChanged: (v) => rsiItem.onToggle(v ?? false),
                                   ),
-                                  Row(
-                                    children: [
-                                      SizedBox(
-                                        width: 86,
-                                        child: buildTfDropdown(
-                                          value: comboEmaTf,
-                                          label: 'TF',
-                                          onChanged: (v) => setModalState(() => comboEmaTf = v),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Expanded(
-                                        flex: 2,
-                                        child: buildCondDropdown(
-                                          value: comboEmaCond,
-                                          label: comboEmaIsCross ? 'Fast vs Slow' : 'Price vs EMA',
-                                          onChanged: (v) => setModalState(() => comboEmaCond = v),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: TextField(
-                                          controller: emaFastCtrl,
-                                          keyboardType: TextInputType.number,
-                                          decoration: const InputDecoration(
-                                            isDense: true,
-                                            border: OutlineInputBorder(),
-                                            labelText: 'Fast EMA (e.g. 9)',
+                                  if (rsiItem.enabled) ...[
+                                    Row(
+                                      children: [
+                                        SizedBox(
+                                          width: 82,
+                                          child: buildTfDropdown(
+                                            value: rsiItem.tf,
+                                            label: 'TF',
+                                            onChanged: rsiItem.onTf,
                                           ),
                                         ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: buildCondDropdown(
+                                            value: rsiItem.cond,
+                                            label: rsiItem.ruleLabel,
+                                            onChanged: rsiItem.onCond,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        SizedBox(
+                                          width: rsiItem.cond == AlertCondition.between ? 58 : 70,
+                                          child: TextField(
+                                            controller: rsiItem.valCtrl,
+                                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                            decoration: InputDecoration(
+                                              isDense: true,
+                                              border: const OutlineInputBorder(),
+                                              labelText: rsiItem.cond == AlertCondition.between ? 'Min' : 'Val',
+                                            ),
+                                          ),
+                                        ),
+                                        if (rsiItem.cond == AlertCondition.between) ...[
+                                          const SizedBox(width: 4),
+                                          SizedBox(
+                                            width: 58,
+                                            child: TextField(
+                                              controller: rsiItem.maxCtrl,
+                                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                              decoration: const InputDecoration(
+                                                isDense: true,
+                                                border: OutlineInputBorder(),
+                                                labelText: 'Max',
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    SizedBox(
+                                      width: 115,
+                                      child: TextField(
+                                        controller: rsiItem.periodCtrl,
+                                        keyboardType: TextInputType.number,
+                                        decoration: InputDecoration(
+                                          isDense: true,
+                                          border: const OutlineInputBorder(),
+                                          labelText: rsiItem.periodLabel,
+                                        ),
                                       ),
-                                      if (comboEmaIsCross) ...[
-                                        const SizedBox(width: 8),
+                                    ),
+                                    const SizedBox(height: 8),
+                                  ],
+                                  const Divider(height: 10),
+                                ],
+
+                                for (final emaItem in [
+                                  (
+                                    title: 'Include EMA #1',
+                                    enabled: comboUseEma,
+                                    onToggle: (bool v) => setModalState(() => comboUseEma = v),
+                                    isCross: comboEmaIsCross,
+                                    onCrossChanged: (bool v) => setModalState(() => comboEmaIsCross = v),
+                                    tf: comboEmaTf,
+                                    onTf: (AlertTimeframe v) => setModalState(() => comboEmaTf = v),
+                                    cond: comboEmaCond,
+                                    onCond: (AlertCondition v) => setModalState(() => comboEmaCond = v),
+                                    fastCtrl: emaFastCtrl,
+                                    slowCtrl: emaSlowCtrl,
+                                  ),
+                                  (
+                                    title: 'Include EMA #2',
+                                    enabled: comboUseEma2,
+                                    onToggle: (bool v) => setModalState(() => comboUseEma2 = v),
+                                    isCross: comboEma2IsCross,
+                                    onCrossChanged: (bool v) => setModalState(() => comboEma2IsCross = v),
+                                    tf: comboEma2Tf,
+                                    onTf: (AlertTimeframe v) => setModalState(() => comboEma2Tf = v),
+                                    cond: comboEma2Cond,
+                                    onCond: (AlertCondition v) => setModalState(() => comboEma2Cond = v),
+                                    fastCtrl: ema2FastCtrl,
+                                    slowCtrl: ema2SlowCtrl,
+                                  ),
+                                ]) ...[
+                                  CheckboxListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    activeColor: const Color(0xFF0D9488),
+                                    title: Text(emaItem.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                    value: emaItem.enabled,
+                                    onChanged: (v) => emaItem.onToggle(v ?? false),
+                                  ),
+                                  if (emaItem.enabled) ...[
+                                    SwitchListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      activeThumbColor: const Color(0xFF0D9488),
+                                      title: const Text('Compare Fast vs Slow EMA', style: TextStyle(fontSize: 12)),
+                                      value: emaItem.isCross,
+                                      onChanged: emaItem.onCrossChanged,
+                                    ),
+                                    Row(
+                                      children: [
+                                        SizedBox(
+                                          width: 86,
+                                          child: buildTfDropdown(
+                                            value: emaItem.tf,
+                                            label: 'TF',
+                                            onChanged: emaItem.onTf,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          flex: 2,
+                                          child: buildCondDropdown(
+                                            value: emaItem.cond,
+                                            label: emaItem.isCross ? 'Fast vs Slow' : 'Price vs EMA',
+                                            onChanged: emaItem.onCond,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Row(
+                                      children: [
                                         Expanded(
                                           child: TextField(
-                                            controller: emaSlowCtrl,
+                                            controller: emaItem.fastCtrl,
                                             keyboardType: TextInputType.number,
                                             decoration: const InputDecoration(
                                               isDense: true,
                                               border: OutlineInputBorder(),
-                                              labelText: 'Slow EMA (e.g. 21)',
+                                              labelText: 'Fast EMA',
                                             ),
                                           ),
                                         ),
-                                      ],
-                                    ],
-                                  ),
-                                  const SizedBox(height: 8),
-                                ],
-
-                                const Divider(height: 10),
-
-                                // 4. Price Condition inside Combo
-                                CheckboxListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  activeColor: const Color(0xFF0D9488),
-                                  title: const Text('Include Stock Price (Optional)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                  value: comboUsePrice,
-                                  onChanged: (v) => setModalState(() {
-                                    comboUsePrice = v ?? false;
-                                    if (comboUsePrice && comboPriceCtrl.text.isEmpty && previewLtp != null) {
-                                      comboPriceCtrl.text = previewLtp!.toStringAsFixed(2);
-                                    }
-                                  }),
-                                ),
-                                if (comboUsePrice) ...[
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: buildCondDropdown(
-                                          value: comboPriceCond,
-                                          label: 'Price Rule',
-                                          onChanged: (v) => setModalState(() => comboPriceCond = v),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: TextField(
-                                          controller: comboPriceCtrl,
-                                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                          decoration: InputDecoration(
-                                            isDense: true,
-                                            border: const OutlineInputBorder(),
-                                            labelText: 'Price ($activeCurrSym)',
+                                        if (emaItem.isCross) ...[
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: TextField(
+                                              controller: emaItem.slowCtrl,
+                                              keyboardType: TextInputType.number,
+                                              decoration: const InputDecoration(
+                                                isDense: true,
+                                                border: OutlineInputBorder(),
+                                                labelText: 'Slow EMA',
+                                              ),
+                                            ),
                                           ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                                        ],
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                  ],
+                                  const Divider(height: 10),
                                 ],
 
-                                const Divider(height: 10),
-
-                                // 5. Intraday % Down vs Previous Close (Pine Script isPriceDown)
+                                // Intraday % Down vs Previous Close
                                 CheckboxListTile(
                                   dense: true,
                                   contentPadding: EdgeInsets.zero,
@@ -1770,7 +1675,7 @@ Future<void> showCreateTechnicalAlertSheet(
                                   controller: targetCtrl,
                                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                   decoration: InputDecoration(
-                                    labelText: selectedCondition == AlertCondition.between ? 'Min RSI (0–100)' : 'RSI Target Value (0–100)',
+                                    labelText: selectedCondition == AlertCondition.between ? 'Min RSI' : 'RSI Value',
                                     filled: true,
                                     fillColor: const Color(0xFFF8FAFC),
                                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -1800,10 +1705,10 @@ Future<void> showCreateTechnicalAlertSheet(
                             child: Row(
                               children: [
                                 ('25', '25'),
-                                ('30 Oversold', '30'),
+                                ('30 (Oversold)', '30'),
                                 ('40', '40'),
                                 ('60', '60'),
-                                ('70 Overbought', '70'),
+                                ('70 (Overbought)', '70'),
                               ].map((preset) {
                                 return Padding(
                                   padding: const EdgeInsets.only(right: 6),
@@ -1856,7 +1761,7 @@ Future<void> showCreateTechnicalAlertSheet(
                             controller: emaFastCtrl,
                             keyboardType: TextInputType.number,
                             decoration: InputDecoration(
-                              labelText: 'EMA Period (e.g. 9, 20, 50, 200)',
+                              labelText: 'EMA Period',
                               filled: true,
                               fillColor: const Color(0xFFF8FAFC),
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -1884,7 +1789,7 @@ Future<void> showCreateTechnicalAlertSheet(
                                   controller: emaFastCtrl,
                                   keyboardType: TextInputType.number,
                                   decoration: InputDecoration(
-                                    labelText: 'Fast EMA (e.g. 9)',
+                                    labelText: 'Fast EMA',
                                     filled: true,
                                     fillColor: const Color(0xFFF8FAFC),
                                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -1897,7 +1802,7 @@ Future<void> showCreateTechnicalAlertSheet(
                                   controller: emaSlowCtrl,
                                   keyboardType: TextInputType.number,
                                   decoration: InputDecoration(
-                                    labelText: 'Slow EMA (e.g. 21)',
+                                    labelText: 'Slow EMA',
                                     filled: true,
                                     fillColor: const Color(0xFFF8FAFC),
                                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -1905,6 +1810,87 @@ Future<void> showCreateTechnicalAlertSheet(
                                 ),
                               ),
                             ],
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                            ),
+                            child: Column(
+                              children: [
+                                for (final fRow in [
+                                  (
+                                    enabled: useCrossEmaFilter1,
+                                    onToggle: (bool v) => setModalState(() => useCrossEmaFilter1 = v),
+                                    above: crossEmaFilter1Above,
+                                    onAboveChanged: (bool a) => setModalState(() => crossEmaFilter1Above = a),
+                                    ctrl: crossEmaFilter1Ctrl,
+                                    defaultPeriod: 50,
+                                  ),
+                                  (
+                                    enabled: useCrossEmaFilter2,
+                                    onToggle: (bool v) => setModalState(() => useCrossEmaFilter2 = v),
+                                    above: crossEmaFilter2Above,
+                                    onAboveChanged: (bool a) => setModalState(() => crossEmaFilter2Above = a),
+                                    ctrl: crossEmaFilter2Ctrl,
+                                    defaultPeriod: 100,
+                                  ),
+                                ])
+                                  Row(
+                                    children: [
+                                      InkWell(
+                                        onTap: () => fRow.onAboveChanged(!fRow.above),
+                                        borderRadius: BorderRadius.circular(6),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                          decoration: BoxDecoration(
+                                            color: fRow.above ? const Color(0xFFCCFBF1) : const Color(0xFFFEE2E2),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            fRow.above ? 'Above' : 'Below',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.bold,
+                                              color: fRow.above ? const Color(0xFF0F766E) : const Color(0xFFDC2626),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      SizedBox(
+                                        width: 58,
+                                        child: TextField(
+                                          controller: fRow.ctrl,
+                                          keyboardType: TextInputType.number,
+                                          onChanged: (_) => setModalState(() {}),
+                                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                                          decoration: const InputDecoration(
+                                            isDense: true,
+                                            contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                            border: OutlineInputBorder(),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Price ${fRow.above ? 'Above' : 'Below'} ${int.tryParse(fRow.ctrl.text) ?? fRow.defaultPeriod} EMA',
+                                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                                        ),
+                                      ),
+                                      Checkbox(
+                                        value: fRow.enabled,
+                                        activeColor: const Color(0xFF0D9488),
+                                        onChanged: (v) => fRow.onToggle(v ?? false),
+                                      ),
+                                    ],
+                                  ),
+                              ],
+                            ),
                           ),
                         ],
 
@@ -1942,63 +1928,56 @@ Future<void> showCreateTechnicalAlertSheet(
                           ),
                         ),
 
-                        if (selectedFrequency == AlertFrequency.crossAndReset) ...[
-                          const SizedBox(height: 8),
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEEF2FF),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: const Color(0xFFC7D2FE)),
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    selectedType == TechnicalAlertType.combo && comboUseRsi
-                                        ? 'Alerts on cross, locks while held, and auto-resets when RSI returns past Reset Level:'
-                                        : 'Cycle Mode: Alerts when triggered, locks while held, and auto-resets to fire again when it comes back & re-triggers.',
-                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF3730A3)),
-                                  ),
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEEF2FF),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFC7D2FE)),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  selectedFrequency == AlertFrequency.crossAndReset
+                                      ? (selectedType == TechnicalAlertType.combo && comboUseRsi
+                                          ? 'Cross & Reset: Alerts on cross, locks while held, and auto-resets when RSI returns past Reset Level:'
+                                          : 'Cross & Reset: Alerts when triggered, locks while held, and auto-resets to fire again when it comes back & re-triggers.')
+                                      : (selectedFrequency == AlertFrequency.perCandle
+                                          ? 'Once Per Candle: Fires at most once during each candle bar when true, then waits for the next candle before alerting again.'
+                                          : 'Only Once: Fires a single time when the condition triggers, then automatically turns off this alert.'),
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF3730A3)),
                                 ),
-                                if (selectedType == TechnicalAlertType.combo && comboUseRsi) ...[
-                                  const SizedBox(width: 10),
-                                  SizedBox(
-                                    width: 82,
-                                    child: TextField(
-                                      controller: rsiResetBelowCtrl,
-                                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                      decoration: const InputDecoration(
-                                        isDense: true,
-                                        filled: true,
-                                        fillColor: Colors.white,
-                                        border: OutlineInputBorder(),
-                                        labelText: 'Reset <',
-                                      ),
+                              ),
+                              if (selectedFrequency == AlertFrequency.crossAndReset &&
+                                  selectedType == TechnicalAlertType.combo &&
+                                  comboUseRsi) ...[
+                                const SizedBox(width: 10),
+                                SizedBox(
+                                  width: 82,
+                                  child: TextField(
+                                    controller: rsiResetBelowCtrl,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    decoration: const InputDecoration(
+                                      isDense: true,
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                      border: OutlineInputBorder(),
+                                      labelText: 'Reset <',
                                     ),
                                   ),
-                                ],
+                                ),
                               ],
-                            ),
-                          ),
-                        ],
-
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: noteCtrl,
-                          decoration: InputDecoration(
-                            labelText: 'Custom Alert Note (Optional)',
-                            hintText: 'Optional note for this alert',
-                            filled: true,
-                            fillColor: const Color(0xFFF8FAFC),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ],
                           ),
                         ),
 
                         const SizedBox(height: 16),
                         FilledButton.icon(
                           style: FilledButton.styleFrom(
-                            backgroundColor: isGroupTarget ? const Color(0xFF4F46E5) : const Color(0xFF0D9488),
+                            backgroundColor: const Color(0xFF0D9488),
+                            foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
@@ -2032,13 +2011,19 @@ Future<void> showCreateTechnicalAlertSheet(
                             final target = double.tryParse(targetCtrl.text.trim()) ?? 0.0;
                             final rsiPeriod = (int.tryParse(rsiPeriodCtrl.text.trim()) ?? 14).clamp(2, 100);
                             final rsi2Period = (int.tryParse(rsi2PeriodCtrl.text.trim()) ?? 14).clamp(2, 100);
+                            final rsi3Period = (int.tryParse(rsi3PeriodCtrl.text.trim()) ?? 14).clamp(2, 100);
                             final emaFast = (int.tryParse(emaFastCtrl.text.trim()) ?? 20).clamp(2, 400);
                             final emaSlow = (int.tryParse(emaSlowCtrl.text.trim()) ?? 50).clamp(3, 500);
-                            final comboPriceTarget = double.tryParse(comboPriceCtrl.text.trim()) ?? 0.0;
+                            final ema2Fast = (int.tryParse(ema2FastCtrl.text.trim()) ?? 50).clamp(2, 400);
+                            final ema2Slow = (int.tryParse(ema2SlowCtrl.text.trim()) ?? 200).clamp(3, 500);
+                            final crossF1Period = (int.tryParse(crossEmaFilter1Ctrl.text.trim()) ?? 50).clamp(2, 500);
+                            final crossF2Period = (int.tryParse(crossEmaFilter2Ctrl.text.trim()) ?? 100).clamp(2, 500);
                             final comboRsiTarget = (double.tryParse(comboRsiCtrl.text.trim()) ?? 30.0).clamp(0.0, 100.0);
                             final comboRsiMax = (double.tryParse(comboRsiMaxCtrl.text.trim()) ?? 85.0).clamp(0.0, 100.0);
                             final comboRsi2Target = (double.tryParse(comboRsi2Ctrl.text.trim()) ?? 60.0).clamp(0.0, 100.0);
                             final comboRsi2Max = (double.tryParse(comboRsi2MaxCtrl.text.trim()) ?? 85.0).clamp(0.0, 100.0);
+                            final comboRsi3Target = (double.tryParse(comboRsi3Ctrl.text.trim()) ?? 60.0).clamp(0.0, 100.0);
+                            final comboRsi3Max = (double.tryParse(comboRsi3MaxCtrl.text.trim()) ?? 85.0).clamp(0.0, 100.0);
                             final resetBelow = double.tryParse(rsiResetBelowCtrl.text.trim())?.clamp(0.0, 100.0);
                             final minDownPct = (double.tryParse(minPriceDownCtrl.text.trim()) ?? 0.0).clamp(0.0, 99.0);
 
@@ -2049,15 +2034,14 @@ Future<void> showCreateTechnicalAlertSheet(
                               return;
                             }
                             if (selectedType == TechnicalAlertType.combo) {
-                              if (!comboUsePrice && !comboUsePriceDown && !comboUseRsi && !comboUseRsi2 && !comboUseEma) {
+                              if (!comboUsePriceDown &&
+                                  !comboUseRsi &&
+                                  !comboUseRsi2 &&
+                                  !comboUseRsi3 &&
+                                  !comboUseEma &&
+                                  !comboUseEma2) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Select at least one condition (RSI, EMA, Price, or % Down) for Combo alert.')),
-                                );
-                                return;
-                              }
-                              if (comboUsePrice && comboPriceTarget <= 0) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Enter a valid target price (> 0) for the Price condition.')),
+                                  const SnackBar(content: Text('Select at least one indicator (RSI, EMA, or % Down).')),
                                 );
                                 return;
                               }
@@ -2094,9 +2078,9 @@ Future<void> showCreateTechnicalAlertSheet(
                               groupLastBarIso: isGroupTarget ? (existingRule?.groupLastBarIso ?? const {}) : const {},
                               groupLastValues: isGroupTarget ? (existingRule?.groupLastValues ?? const {}) : const {},
                               groupArmedFlags: isGroupTarget ? (existingRule?.groupArmedFlags ?? const {}) : const {},
-                              usePriceCondition: comboUsePrice,
-                              priceCondition: comboPriceCond,
-                              priceTarget: comboPriceTarget,
+                              usePriceCondition: false,
+                              priceCondition: AlertCondition.lessThan,
+                              priceTarget: 0.0,
                               usePriceDownCondition: comboUsePriceDown,
                               minPriceDownPct: minDownPct,
                               useRsiCondition: comboUseRsi,
@@ -2114,13 +2098,31 @@ Future<void> showCreateTechnicalAlertSheet(
                               rsi2Condition: comboRsi2Cond,
                               rsi2Target: comboRsi2Target,
                               rsi2TargetMax: comboRsi2Max,
+                              useRsi3Condition: comboUseRsi3,
+                              rsi3Timeframe: comboRsi3Tf,
+                              rsi3Period: rsi3Period,
+                              rsi3Condition: comboRsi3Cond,
+                              rsi3Target: comboRsi3Target,
+                              rsi3TargetMax: comboRsi3Max,
                               useEmaCondition: comboUseEma,
                               emaTimeframe: comboEmaTf,
                               emaCondition: comboEmaCond,
                               emaIsCross: comboEmaIsCross,
+                              useEma2Condition: comboUseEma2,
+                              ema2Timeframe: comboEma2Tf,
+                              ema2Period: ema2Fast,
+                              ema2SlowPeriod: ema2Slow,
+                              ema2Condition: comboEma2Cond,
+                              ema2IsCross: comboEma2IsCross,
+                              useCrossEmaFilter1: useCrossEmaFilter1,
+                              crossEmaFilter1Period: crossF1Period,
+                              crossEmaFilter1Above: crossEmaFilter1Above,
+                              useCrossEmaFilter2: useCrossEmaFilter2,
+                              crossEmaFilter2Period: crossF2Period,
+                              crossEmaFilter2Above: crossEmaFilter2Above,
                               createdAt: existingRule?.createdAt ?? DateTime.now(),
                               lastEvaluatedValue: isGroupTarget ? null : (previewRsi ?? previewLtp),
-                              note: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
+                              note: null,
                             );
 
                             await ref.read(technicalAlertServiceProvider).upsertAlert(

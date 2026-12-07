@@ -228,9 +228,39 @@ void main() {
       );
     });
 
-    test('Position Averaging: Buying same stock twice averages entry price into single row', () async {
+    test('Position Averaging: Separates buys when OFF (default) and averages into single row when ON', () async {
       final service = DemoTradingService.instance;
       await service.resetDemoAccount();
+      await service.setAverageSameStock(false);
+      expect(service.averageSameStock, isFalse);
+
+      await service.executeOrder(
+        symbol: 'RELIANCE',
+        displayName: 'RELIANCE',
+        assetClass: DemoAssetClass.stock,
+        tradeType: DemoTradeType.buy,
+        productType: DemoProductType.cnc,
+        qty: 10,
+        lots: 1,
+        lotSize: 1,
+        entryPrice: 1000.0,
+      );
+      await service.executeOrder(
+        symbol: 'RELIANCE',
+        displayName: 'RELIANCE',
+        assetClass: DemoAssetClass.stock,
+        tradeType: DemoTradeType.buy,
+        productType: DemoProductType.cnc,
+        qty: 10,
+        lots: 1,
+        lotSize: 1,
+        entryPrice: 1200.0,
+      );
+      expect(service.openPositions.length, 2);
+
+      // Now enable Averaging ON and test weighted average consolidation
+      await service.resetDemoAccount();
+      await service.setAverageSameStock(true);
 
       // First order: Buy 10 shares of RELIANCE @ ₹1,000
       await service.executeOrder(
