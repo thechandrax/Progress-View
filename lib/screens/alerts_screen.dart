@@ -723,7 +723,9 @@ Future<void> showCreateTechnicalAlertSheet(
     text: existingRule != null ? existingRule.rsi3TargetMax.toStringAsFixed(1) : '85',
   );
   final minPriceDownCtrl = TextEditingController(
-    text: (existingRule?.minPriceDownPct ?? 0.0).toStringAsFixed(1),
+    text: (existingRule != null && existingRule.minPriceDownPct > 0)
+        ? existingRule.minPriceDownPct.toStringAsFixed(1)
+        : '',
   );
 
   bool isGroupTarget = existingRule?.isGroupRule ?? (initialGroup != null);
@@ -1400,7 +1402,7 @@ Future<void> showCreateTechnicalAlertSheet(
                                             decoration: InputDecoration(
                                               isDense: true,
                                               border: const OutlineInputBorder(),
-                                              labelText: rsiItem.cond == AlertCondition.between ? 'Min' : 'Val',
+                                              labelText: rsiItem.cond == AlertCondition.between ? 'Min RSI' : 'RSI Value',
                                             ),
                                           ),
                                         ),
@@ -1466,17 +1468,36 @@ Future<void> showCreateTechnicalAlertSheet(
                                     slowCtrl: ema2SlowCtrl,
                                   ),
                                 ]) ...[
-                                  CheckboxListTile(
-                                    dense: true,
-                                    contentPadding: EdgeInsets.zero,
-                                    activeColor: const Color(0xFF0D9488),
-                                    title: Text(emaItem.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                    value: emaItem.enabled,
-                                    onChanged: (v) => emaItem.onToggle(v ?? false),
+                                  InkWell(
+                                    onTap: () => emaItem.onToggle(!emaItem.enabled),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(vertical: 2),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              emaItem.title,
+                                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                            ),
+                                          ),
+                                          SizedBox(
+                                            width: 24,
+                                            height: 24,
+                                            child: Checkbox(
+                                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                              visualDensity: VisualDensity.compact,
+                                              activeColor: const Color(0xFF0D9488),
+                                              value: emaItem.enabled,
+                                              onChanged: (v) => emaItem.onToggle(v ?? false),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   ),
                                   if (emaItem.enabled) ...[
                                     Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 4),
+                                      padding: const EdgeInsets.only(top: 2, bottom: 10),
                                       child: Row(
                                         children: [
                                           const Expanded(
@@ -1587,9 +1608,16 @@ Future<void> showCreateTechnicalAlertSheet(
                                         child: TextField(
                                           controller: minPriceDownCtrl,
                                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                          onTap: () {
+                                            final t = minPriceDownCtrl.text.trim();
+                                            if (t == '0' || t == '0.0' || t == '0.00') {
+                                              minPriceDownCtrl.clear();
+                                            }
+                                          },
                                           decoration: InputDecoration(
                                             isDense: true,
                                             border: const OutlineInputBorder(),
+                                            hintText: '0.0',
                                             labelText: comboPriceDownIsUp
                                                 ? 'Min % Up (0 = any green)'
                                                 : 'Min % Down (0 = any red)',
@@ -3070,15 +3098,11 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                         itemCount: alerts.length,
                         itemBuilder: (context, index) {
                           final rule = alerts[index];
-                          final tfText = rule.type == TechnicalAlertType.price
-                              ? 'LTP'
-                              : (rule.requiredTimeframes.isNotEmpty
-                                  ? rule.requiredTimeframes.map((t) => t.label.toUpperCase()).join('+')
-                                  : rule.timeframe.label.toUpperCase());
+                          final tfBadges = rule.cardTimeframeBadges;
                           final marketTag = rule.isCrypto
                               ? 'CRYPTO'
                               : (rule.isUsStock ? 'US STOCK' : 'NSE');
-                          final clauses = rule.conditionClauses;
+                          final clauses = rule.cardConditionClauses;
 
                           return Card(
                             margin: const EdgeInsets.only(bottom: 8),
@@ -3086,7 +3110,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                               borderRadius: BorderRadius.circular(14),
                               onTap: () => showCreateTechnicalAlertSheet(context, ref, existingRule: rule),
                               child: Padding(
-                                padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+                                padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
@@ -3096,7 +3120,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                         Expanded(
                                           child: Wrap(
                                             spacing: 5,
-                                            runSpacing: 4,
+                                            runSpacing: 3,
                                             crossAxisAlignment: WrapCrossAlignment.center,
                                             children: [
                                               if (rule.isGroupRule)
@@ -3144,7 +3168,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                           IconButton(
                                             icon: const Icon(Icons.candlestick_chart_rounded, size: 19, color: Color(0xFF4F46E5)),
                                             padding: EdgeInsets.zero,
-                                            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                                             tooltip: 'View ${rule.symbol} Chart',
                                             onPressed: () {
                                               Navigator.push(
@@ -3174,12 +3198,13 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                         const SizedBox(width: 8),
                                         OutlinedButton(
                                           style: OutlinedButton.styleFrom(
-                                            minimumSize: const Size(34, 30),
-                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                            minimumSize: const Size(32, 28),
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                                             foregroundColor: const Color(0xFFDC2626),
                                             backgroundColor: const Color(0xFFFEF2F2),
                                             side: const BorderSide(color: Color(0xFFFECACA)),
-                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
                                           ),
                                           onPressed: () async {
                                             final targetLabel = rule.isGroupRule
@@ -3198,25 +3223,27 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                                 );
                                             ref.invalidate(technicalAlertsProvider);
                                           },
-                                          child: const Icon(Icons.delete_outline, size: 17, color: Color(0xFFDC2626)),
+                                          child: const Icon(Icons.delete_outline, size: 16, color: Color(0xFFDC2626)),
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 6),
-                                    // Row 2: TF + Condition Type (No-Fake removed)
+                                    const SizedBox(height: 4),
+                                    // Row 2: Per-indicator TF badges (RSI 3M, PRICE 3M) + Condition Type
                                     Wrap(
-                                      spacing: 6,
+                                      spacing: 5,
                                       runSpacing: 4,
                                       children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFE0E7FF),
-                                            borderRadius: BorderRadius.circular(5),
-                                          ),
-                                          child: Text(
-                                            tfText,
-                                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF3730A3)),
+                                        ...tfBadges.map(
+                                          (b) => Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFE0E7FF),
+                                              borderRadius: BorderRadius.circular(5),
+                                            ),
+                                            child: Text(
+                                              b,
+                                              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF3730A3)),
+                                            ),
                                           ),
                                         ),
                                         Container(
@@ -3232,7 +3259,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 8),
+                                    const SizedBox(height: 5),
                                     // Condition rows: C-1, C-2...
                                     ...List.generate(clauses.length, (cIdx) {
                                       return Padding(

@@ -2025,43 +2025,30 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: avgOn ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0)),
       ),
-      child: Row(
-        children: [
-          Checkbox(
-            value: avgOn,
-            activeColor: const Color(0xFF0D9488),
-            onChanged: (v) => setAvg(v ?? false),
-          ),
-          Expanded(
-            child: InkWell(
-              onTap: () => setAvg(!avgOn),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Average Same Stock Buys',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
-                  ),
-                  Text(
-                    avgOn
-                        ? 'ON: Multiple buys on same stock combine into 1 Average Price.'
-                        : 'OFF (Default): Each buy opens a separate position card (No Averaging).',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: avgOn ? const Color(0xFF0F766E) : const Color(0xFF64748B),
-                    ),
-                  ),
-                ],
+      child: InkWell(
+        onTap: () => setAvg(!avgOn),
+        child: Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Average Same Stock Buys',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
               ),
             ),
-          ),
-        ],
+            Checkbox(
+              value: avgOn,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              activeColor: const Color(0xFF0D9488),
+              onChanged: (v) => setAvg(v ?? false),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2326,34 +2313,27 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                 ],
               ),
               const Divider(height: 12),
-              Row(
-                children: [
-                  Checkbox(
-                    value: _algoService.averageSameStock,
-                    activeColor: const Color(0xFF0D9488),
-                    onChanged: (v) => _algoService.setAverageSameStock(v ?? false),
-                  ),
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => _algoService.setAverageSameStock(!_algoService.averageSameStock),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Average Stock on Multiple Buys',
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF0F172A)),
-                          ),
-                          Text(
-                            _algoService.averageSameStock
-                                ? 'Ticked: Combines repeat buys into one averaged position.'
-                                : 'Unticked (Default): Keeps each buy separate without averaging.',
-                            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                          ),
-                        ],
+              InkWell(
+                onTap: () => _algoService.setAverageSameStock(!_algoService.averageSameStock),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Average Stock on Multiple Buys',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF0F172A)),
+                        ),
                       ),
-                    ),
+                      Checkbox(
+                        value: _algoService.averageSameStock,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        activeColor: const Color(0xFF0D9488),
+                        onChanged: (v) => _algoService.setAverageSameStock(v ?? false),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
               const SizedBox(height: 10),
               SizedBox(

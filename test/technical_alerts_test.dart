@@ -1494,8 +1494,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Active tab checks: 1M uppercase, no Stocks list, no Fired time on active card
-    expect(find.text('1M'), findsOneWidget);
+    // Active tab checks: RSI 1M uppercase, C-1 concise clause, no Stocks list, no Fired time
+    expect(find.text('RSI 1M'), findsOneWidget);
+    expect(find.text('C-1'), findsOneWidget);
+    expect(find.text('RSI Crossing Up 55.0'), findsOneWidget);
     expect(find.text('1m'), findsNothing);
     expect(find.textContaining('Stocks ('), findsNothing);
     expect(find.textContaining('Fired:'), findsNothing);

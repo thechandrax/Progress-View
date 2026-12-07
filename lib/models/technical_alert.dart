@@ -468,26 +468,68 @@ class TechnicalAlertRule {
     );
   }
 
-  String _formatRsiClause(int period, AlertTimeframe tf, AlertCondition cond, double target, double maxVal) {
-    if (cond == AlertCondition.between) {
-      return 'RSI ($period) [${tf.label}] ${target.toStringAsFixed(0)}–${maxVal.toStringAsFixed(0)}';
+  /// Per-indicator timeframe labels for Active Alert card row (e.g., 'RSI 3M', 'PRICE 3M', 'EMA 3M').
+  List<String> get cardTimeframeBadges {
+    switch (type) {
+      case TechnicalAlertType.price:
+        return ['LTP'];
+      case TechnicalAlertType.rsi:
+        return ['RSI ${timeframe.label.toUpperCase()}'];
+      case TechnicalAlertType.emaPrice:
+        return ['PRICE ${timeframe.label.toUpperCase()}'];
+      case TechnicalAlertType.emaCross:
+        return ['EMA ${timeframe.label.toUpperCase()}'];
+      case TechnicalAlertType.combo:
+        final badges = <String>[];
+        if (usePriceCondition) badges.add('PRICE LTP');
+        if (useRsiCondition) badges.add('RSI ${effectiveRsiTimeframe.label.toUpperCase()}');
+        if (useRsi2Condition) badges.add('RSI2 ${effectiveRsi2Timeframe.label.toUpperCase()}');
+        if (useRsi3Condition) badges.add('RSI3 ${effectiveRsi3Timeframe.label.toUpperCase()}');
+        if (useEmaCondition) {
+          final prefix = emaIsCross ? 'EMA' : 'PRICE';
+          badges.add('$prefix ${effectiveEmaTimeframe.label.toUpperCase()}');
+        }
+        if (useEma2Condition) {
+          final prefix = ema2IsCross ? 'EMA2' : 'PRICE';
+          badges.add('$prefix ${effectiveEma2Timeframe.label.toUpperCase()}');
+        }
+        if (usePriceDownCondition) badges.add('DAY 1D');
+        return badges.isEmpty ? [timeframe.label.toUpperCase()] : badges;
     }
-    return 'RSI ($period) [${tf.label}] ${cond.label} ${target.toStringAsFixed(1)}';
   }
 
-  /// Individual formatted condition clauses for structured Active Alert card display (C1, C2, ...).
-  List<String> get conditionClauses {
+  String _formatRsiClause(int period, AlertTimeframe tf, AlertCondition cond, double target, double maxVal, {bool includeMeta = true}) {
+    final header = includeMeta ? 'RSI ($period) [${tf.label}]' : 'RSI';
+    if (cond == AlertCondition.between) {
+      return '$header ${target.toStringAsFixed(0)}–${maxVal.toStringAsFixed(0)}';
+    }
+    return '$header ${cond.label} ${target.toStringAsFixed(1)}';
+  }
+
+  /// Concise condition lines for Active Alert cards (no redundant [tf] or default RSI (14) clutter).
+  List<String> get cardConditionClauses => _buildClauses(includeMeta: false);
+
+  /// Full condition clauses including timeframe & RSI period (used for summaries & dropdowns).
+  List<String> get conditionClauses => _buildClauses(includeMeta: true);
+
+  List<String> _buildClauses({required bool includeMeta}) {
     final curr = currencySymbol;
     switch (type) {
       case TechnicalAlertType.price:
         return ['Price ${condition.label} $curr${targetValue.toStringAsFixed(2)}'];
       case TechnicalAlertType.rsi:
-        return ['RSI ($rsiPeriod) [${timeframe.label}] ${condition.label} ${targetValue.toStringAsFixed(1)}'];
+        return [_formatRsiClause(rsiPeriod, timeframe, condition, targetValue, rsiTargetMax, includeMeta: includeMeta)];
       case TechnicalAlertType.emaPrice:
-        return ['Price [${timeframe.label}] ${condition.label} EMA ($emaPeriod)'];
+        return [
+          includeMeta
+              ? 'Price [${timeframe.label}] ${condition.label} EMA ($emaPeriod)'
+              : 'Price ${condition.label} EMA ($emaPeriod)',
+        ];
       case TechnicalAlertType.emaCross:
         final clauses = <String>[
-          'EMA ($emaPeriod) [${timeframe.label}] ${condition.label} EMA ($emaSlowPeriod)',
+          includeMeta
+              ? 'EMA ($emaPeriod) [${timeframe.label}] ${condition.label} EMA ($emaSlowPeriod)'
+              : 'EMA ($emaPeriod) ${condition.label} EMA ($emaSlowPeriod)',
         ];
         if (useCrossEmaFilter1) {
           clauses.add('Price ${crossEmaFilter1Above ? 'Above' : 'Below'} EMA ($crossEmaFilter1Period)');
@@ -502,28 +544,28 @@ class TechnicalAlertRule {
           parts.add('Price ${priceCondition.label} $curr${priceTarget.toStringAsFixed(2)}');
         }
         if (useRsiCondition) {
-          parts.add(_formatRsiClause(rsiPeriod, effectiveRsiTimeframe, rsiCondition, rsiTarget, rsiTargetMax));
+          parts.add(_formatRsiClause(rsiPeriod, effectiveRsiTimeframe, rsiCondition, rsiTarget, rsiTargetMax, includeMeta: includeMeta));
         }
         if (useRsi2Condition) {
-          parts.add(_formatRsiClause(rsi2Period, effectiveRsi2Timeframe, rsi2Condition, rsi2Target, rsi2TargetMax));
+          parts.add(_formatRsiClause(rsi2Period, effectiveRsi2Timeframe, rsi2Condition, rsi2Target, rsi2TargetMax, includeMeta: includeMeta));
         }
         if (useRsi3Condition) {
-          parts.add(_formatRsiClause(rsi3Period, effectiveRsi3Timeframe, rsi3Condition, rsi3Target, rsi3TargetMax));
+          parts.add(_formatRsiClause(rsi3Period, effectiveRsi3Timeframe, rsi3Condition, rsi3Target, rsi3TargetMax, includeMeta: includeMeta));
         }
         if (useEmaCondition) {
-          final tfLabel = effectiveEmaTimeframe.label;
+          final tfPart = includeMeta ? ' [${effectiveEmaTimeframe.label}]' : '';
           parts.add(
             emaIsCross
-                ? 'EMA ($emaPeriod) [$tfLabel] ${emaCondition.label} EMA ($emaSlowPeriod)'
-                : 'Price [$tfLabel] ${emaCondition.label} EMA ($emaPeriod)',
+                ? 'EMA ($emaPeriod)$tfPart ${emaCondition.label} EMA ($emaSlowPeriod)'
+                : 'Price$tfPart ${emaCondition.label} EMA ($emaPeriod)',
           );
         }
         if (useEma2Condition) {
-          final tfLabel = effectiveEma2Timeframe.label;
+          final tfPart = includeMeta ? ' [${effectiveEma2Timeframe.label}]' : '';
           parts.add(
             ema2IsCross
-                ? 'EMA ($ema2Period) [$tfLabel] ${ema2Condition.label} EMA ($ema2SlowPeriod)'
-                : 'Price [$tfLabel] ${ema2Condition.label} EMA ($ema2Period)',
+                ? 'EMA ($ema2Period)$tfPart ${ema2Condition.label} EMA ($ema2SlowPeriod)'
+                : 'Price$tfPart ${ema2Condition.label} EMA ($ema2Period)',
           );
         }
         if (usePriceDownCondition) {
