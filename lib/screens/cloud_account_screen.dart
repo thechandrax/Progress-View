@@ -487,7 +487,7 @@ class _CloudAccountScreenState extends ConsumerState<CloudAccountScreen> {
                     const SizedBox(width: 8),
                     const Expanded(
                       child: Text(
-                        'Connected Phones (Max 2)',
+                        'Login Devices',
                         style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
                       ),
                     ),
@@ -499,7 +499,7 @@ class _CloudAccountScreenState extends ConsumerState<CloudAccountScreen> {
                         border: Border.all(color: const Color(0xFF99F6E4)),
                       ),
                       child: Text(
-                        '${sessions.length} / 2',
+                        '${sessions.length} Active',
                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
                       ),
                     ),
@@ -564,7 +564,9 @@ class _CloudAccountScreenState extends ConsumerState<CloudAccountScreen> {
             final accts = (data['accounts'] as List?)?.length ?? 0;
             final txs = (data['transactions'] as List?)?.length ?? 0;
             final demoMap = data['demo_trading'] as Map?;
+            final algoMap = data['algo_trading'] as Map?;
             final demoOpen = (demoMap?['open_positions'] as List?)?.length ?? 0;
+            final algoRules = (algoMap?['algo_rules'] as List?)?.length ?? 0;
             final avgs = (data['saved_averages'] as List?)?.length ?? 0;
             final alerts = (data['technical_alerts'] as List?)?.length ?? 0;
             final groups = (data['stock_groups'] as List?)?.length ?? 0;
@@ -572,21 +574,82 @@ class _CloudAccountScreenState extends ConsumerState<CloudAccountScreen> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Cloud Saved Data Summary',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                Row(
                   children: [
-                    _countChip('Profiles', accts, const Color(0xFF0D9488)),
-                    _countChip('Transactions', txs, const Color(0xFF0284C7)),
-                    _countChip('Demo Positions', demoOpen, const Color(0xFF7C3AED)),
-                    _countChip('Saved Averages', avgs, const Color(0xFFD97706)),
-                    _countChip('Alerts', alerts, const Color(0xFFDC2626)),
-                    _countChip('Groups', groups, const Color(0xFF4F46E5)),
+                    const Icon(Icons.cloud_done_outlined, size: 18, color: Color(0xFF0D9488)),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Cloud Saved Data Summary',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                      ),
+                    ),
+                    Text(
+                      '$avgs Avg Saved',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _statTile(
+                        icon: Icons.account_balance_wallet_outlined,
+                        label: 'Profiles',
+                        count: accts,
+                        color: const Color(0xFF0D9488),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _statTile(
+                        icon: Icons.receipt_long_outlined,
+                        label: 'Transactions',
+                        count: txs,
+                        color: const Color(0xFF0284C7),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _statTile(
+                        icon: Icons.candlestick_chart_outlined,
+                        label: 'Demo Open',
+                        count: demoOpen,
+                        color: const Color(0xFF7C3AED),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _statTile(
+                        icon: Icons.bolt_rounded,
+                        label: 'Algo Rules',
+                        count: algoRules,
+                        color: const Color(0xFF059669),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _statTile(
+                        icon: Icons.notifications_active_outlined,
+                        label: 'Alerts',
+                        count: alerts,
+                        color: const Color(0xFFDC2626),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _statTile(
+                        icon: Icons.workspaces_outline,
+                        label: 'Groups',
+                        count: groups,
+                        color: const Color(0xFF4F46E5),
+                      ),
+                    ),
                   ],
                 ),
               ],
@@ -597,17 +660,40 @@ class _CloudAccountScreenState extends ConsumerState<CloudAccountScreen> {
     );
   }
 
-  Widget _countChip(String label, int count, Color color) {
+  Widget _statTile({
+    required IconData icon,
+    required String label,
+    required int count,
+    required Color color,
+  }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.25)),
+        color: color.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: color.withValues(alpha: 0.2)),
       ),
-      child: Text(
-        '$label: $count',
-        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: color),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 15, color: color),
+              const Spacer(),
+              Text(
+                '$count',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+          ),
+        ],
       ),
     );
   }
@@ -653,7 +739,7 @@ class _CloudAccountScreenState extends ConsumerState<CloudAccountScreen> {
       'Demo Trading Capital, Open Positions & Closed Trades',
       'Average Calculator Saved Positions & News Watchlist',
       'Stock Groups, Technical Alerts, Format & Alert History',
-      'Multi-Phone Live Sync & Alerts (Max 2 Phones per ID)',
+      'Multi-Phone Live Sync & Alerts',
     ];
     return Card(
       child: Padding(

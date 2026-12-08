@@ -2636,8 +2636,124 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
     );
   }
 
+  List<String> _resolveAlgoClauses({
+    required String? alertId,
+    required String fallbackLabel,
+    required List<TechnicalAlertRule> alertsList,
+    List<String> extraClauses = const [],
+  }) {
+    final linked = alertId != null
+        ? alertsList.where((a) => a.id == alertId).firstOrNull
+        : null;
+    final out = <String>[];
+    if (linked != null) {
+      out.addAll(linked.cardConditionClauses);
+    } else if (alertId != null && fallbackLabel.trim().isNotEmpty && fallbackLabel != 'None') {
+      final dotIdx = fallbackLabel.indexOf('•');
+      final rawBody = dotIdx >= 0 ? fallbackLabel.substring(dotIdx + 1).trim() : fallbackLabel.trim();
+      for (final part in rawBody.split(' AND ')) {
+        final cleaned = part.trim();
+        if (cleaned.isNotEmpty) out.add(cleaned);
+      }
+    }
+    out.addAll(extraClauses);
+    return out;
+  }
+
+  Widget _buildAlgoConditionBlock({
+    required String tagLabel,
+    required Color tagBg,
+    required Color tagFg,
+    required List<String> tfBadges,
+    required List<String> clauses,
+    required String emptyText,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(9),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 5,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: tagBg,
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: Text(
+                  tagLabel,
+                  style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: tagFg),
+                ),
+              ),
+              ...tfBadges.map(
+                (b) => Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE0E7FF),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text(
+                    b,
+                    style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFF3730A3)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (clauses.isEmpty)
+            Text(
+              emptyText,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+            )
+          else
+            ...List.generate(clauses.length, (cIdx) {
+              return Padding(
+                padding: EdgeInsets.only(bottom: cIdx < clauses.length - 1 ? 4 : 0),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.5),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(5),
+                        border: Border.all(color: const Color(0xFFCBD5E1)),
+                      ),
+                      child: Text(
+                        'C-${cIdx + 1}',
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        clauses[cIdx],
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
   Widget _buildAlgoTradingTab() {
     final rules = _algoService.algoRules;
+    final alertsList = ref.watch(technicalAlertsProvider).valueOrNull ?? const <TechnicalAlertRule>[];
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
@@ -2729,17 +2845,34 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
           )
         else
           ...rules.map((r) {
-            final sellParts = <String>[];
-            if (r.sellAlertId != null && r.sellAlertLabel != 'None') {
-              sellParts.add(r.sellAlertLabel);
-            }
-            if (r.targetProfitPct != null && r.targetProfitPct! > 0) {
-              sellParts.add('Target +${r.targetProfitPct!.toStringAsFixed(1)}%');
-            }
-            if (r.stopLossPct != null && r.stopLossPct! > 0) {
-              sellParts.add('SL -${r.stopLossPct!.toStringAsFixed(1)}%');
-            }
-            final sellText = sellParts.isEmpty ? 'Manual Exit' : sellParts.join(' • ');
+            final buyAlertObj = r.buyAlertId != null
+                ? alertsList.where((a) => a.id == r.buyAlertId).firstOrNull
+                : null;
+            final sellAlertObj = r.sellAlertId != null
+                ? alertsList.where((a) => a.id == r.sellAlertId).firstOrNull
+                : null;
+            final buyClauses = _resolveAlgoClauses(
+              alertId: r.buyAlertId,
+              fallbackLabel: r.buyAlertLabel,
+              alertsList: alertsList,
+            );
+            final extraSellClauses = <String>[
+              if (r.targetProfitPct != null && r.targetProfitPct! > 0)
+                'Profit Target +${r.targetProfitPct!.toStringAsFixed(1)}%',
+              if (r.stopLossPct != null && r.stopLossPct! > 0)
+                'Stop Loss -${r.stopLossPct!.toStringAsFixed(1)}%',
+            ];
+            final sellClauses = _resolveAlgoClauses(
+              alertId: r.sellAlertId,
+              fallbackLabel: r.sellAlertLabel,
+              alertsList: alertsList,
+              extraClauses: extraSellClauses,
+            );
+            final sizingText = r.usesAmountSizing
+                ? (r.isGroupRule
+                    ? 'Order: ${formatCurrency(r.buyAmount!, isUsd: r.isUsdMarket, includeDecimals: false)} / stock'
+                    : 'Order: ${formatCurrency(r.buyAmount!, isUsd: r.isUsdMarket, includeDecimals: false)}')
+                : (r.isGroupRule ? 'Order: ${r.qty} Qty / stock' : 'Order: ${r.qty} Qty');
 
             return Card(
               margin: const EdgeInsets.only(bottom: 10),
@@ -2807,7 +2940,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                                 children: [
                                   if (r.isGroupRule) ...[
                                     Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                      padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.5),
                                       decoration: BoxDecoration(
                                         color: const Color(0xFFEEF2FF),
                                         borderRadius: BorderRadius.circular(4),
@@ -2819,26 +2952,57 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                                       ),
                                     ),
                                     const SizedBox(width: 6),
+                                  ] else ...[
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                      decoration: BoxDecoration(
+                                        color: r.isUsdMarket ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        r.exchange,
+                                        style: TextStyle(
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.bold,
+                                          color: r.isUsdMarket ? const Color(0xFFB45309) : const Color(0xFF047857),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
                                   ],
                                   Expanded(
                                     child: Text(
-                                      r.usesAmountSizing
-                                          ? (r.isGroupRule
-                                              ? '${r.groupName ?? 'Stock Group'} (${formatCurrency(r.buyAmount!, isUsd: r.isUsdMarket, includeDecimals: false)}/stock)'
-                                              : '${r.symbol} (${formatCurrency(r.buyAmount!, isUsd: r.isUsdMarket, includeDecimals: false)})')
-                                          : (r.isGroupRule
-                                              ? '${r.groupName ?? 'Stock Group'} (${r.qty} Qty/stock)'
-                                              : '${r.symbol} (${r.qty} Qty)'),
+                                      r.isGroupRule ? (r.groupName ?? 'Stock Group') : r.symbol,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
                                     ),
                                   ),
                                 ],
                               ),
-                              Text(
-                                'Buys: ${r.totalBuys} • Sells: ${r.totalSells}',
-                                style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                              const SizedBox(height: 3),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 2,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF0FDFA),
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(color: const Color(0xFF99F6E4)),
+                                    ),
+                                    child: Text(
+                                      sizingText,
+                                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
+                                    ),
+                                  ),
+                                  Text(
+                                    'Buys: ${r.totalBuys} • Sells: ${r.totalSells}',
+                                    style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
@@ -2850,56 +3014,22 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                       ],
                     ),
                     const Divider(height: 14),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFDCFCE7),
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                          child: const Text(
-                            'AUTO BUY',
-                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF15803D)),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            r.buyAlertLabel,
-                            maxLines: 3,
-                            softWrap: true,
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                          ),
-                        ),
-                      ],
+                    _buildAlgoConditionBlock(
+                      tagLabel: 'AUTO BUY',
+                      tagBg: const Color(0xFFDCFCE7),
+                      tagFg: const Color(0xFF15803D),
+                      tfBadges: buyAlertObj?.cardTimeframeBadges ?? const [],
+                      clauses: buyClauses,
+                      emptyText: 'None (No Auto Buy)',
                     ),
-                    const SizedBox(height: 6),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFEE2E2),
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                          child: const Text(
-                            'AUTO SELL',
-                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFB91C1C)),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            sellText,
-                            maxLines: 3,
-                            softWrap: true,
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                          ),
-                        ),
-                      ],
+                    const SizedBox(height: 8),
+                    _buildAlgoConditionBlock(
+                      tagLabel: 'AUTO SELL',
+                      tagBg: const Color(0xFFFEE2E2),
+                      tagFg: const Color(0xFFB91C1C),
+                      tfBadges: sellAlertObj?.cardTimeframeBadges ?? const [],
+                      clauses: sellClauses,
+                      emptyText: 'Manual Exit',
                     ),
                     if (r.lastActionText != null) ...[
                       const SizedBox(height: 6),
@@ -3415,6 +3545,8 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
 
   Widget _buildAnalyticsTab(DemoTradingSummary summary, {required bool isAlgo}) {
     final closedTrades = isAlgo ? _algoService.closedTrades : _service.closedTrades;
+    final inrClosedCount = closedTrades.where((c) => !c.isUsd).length;
+    final usdClosedCount = closedTrades.where((c) => c.isUsd).length;
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
@@ -3443,7 +3575,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                   title: 'Realized P&L (₹)',
                   value: '${summary.totalRealizedPnl >= 0 ? '+' : ''}${formatInr(summary.totalRealizedPnl)}',
                   color: summary.totalRealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-                  subtitle: '${summary.closedTradesCount} Closed Trades',
+                  subtitle: '$inrClosedCount Closed Trades',
                 ),
               ),
               const SizedBox(width: 8),
@@ -3452,7 +3584,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                   title: 'Realized P&L (\$)',
                   value: '${summary.usdRealizedPnl >= 0 ? '+' : ''}${formatUsd(summary.usdRealizedPnl)}',
                   color: summary.usdRealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-                  subtitle: 'Avail: ${formatUsd(summary.usdAvailableCash)}',
+                  subtitle: '$usdClosedCount Closed Trades',
                 ),
               ),
             ],
@@ -3465,12 +3597,16 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
         const SizedBox(height: 8),
 
         if (closedTrades.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 30),
+          const SizedBox(
+            height: 220,
             child: Center(
-              child: Text(
-                'No closed trades yet. Exit open positions to see history here.',
-                style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 24),
+                child: Text(
+                  'No closed trades yet. Exit open positions to see history here.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Color(0xFF64748B), fontSize: 12.5),
+                ),
               ),
             ),
           )
@@ -3589,11 +3725,14 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              title,
+              maxLines: 1,
+              style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+            ),
           ),
           const SizedBox(height: 4),
           FittedBox(

@@ -3248,7 +3248,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                                 rule.isGroupRule
                                                     ? (rule.groupName ?? 'Stock Group')
                                                     : rule.symbol,
-                                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A)),
+                                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
                                               ),
                                             ],
                                           ),

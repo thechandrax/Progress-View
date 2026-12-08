@@ -1556,7 +1556,7 @@ void main() {
     expect(find.text('Full Name'), findsOneWidget);
     expect(find.text('Create Account & Save to Cloud'), findsOneWidget);
     expect(find.text('What Saves Automatically in Supabase Cloud'), findsOneWidget);
-    expect(find.text('Multi-Phone Live Sync & Alerts (Max 2 Phones per ID)'), findsOneWidget);
+    expect(find.text('Multi-Phone Live Sync & Alerts'), findsOneWidget);
 
     // Verify timestamp comparison & tracking used by 2-phone live sync
     expect(CentralServerClient.isRemoteTimestampNewer('2026-12-08T10:00:05Z', ''), isTrue);
@@ -1738,6 +1738,8 @@ void main() {
     expect((inrRelPos.dy - usdRelPos.dy).abs(), lessThan(2.0));
     expect(winPos.dx, lessThan(inrRelPos.dx));
     expect(inrRelPos.dx, lessThan(usdRelPos.dx));
+    expect(find.textContaining('Avail:'), findsNothing);
+    expect(find.text('0 Closed Trades'), findsWidgets);
 
     // Switch to Watchlist: no Portfolio card, no Fully Auto switch, 2-row ON/OFF toggle without (Default), new Create Algo Rule button
     await tester.tap(find.text('Watchlist (1)'));
@@ -1752,7 +1754,9 @@ void main() {
     expect(find.text('Add Stock to Algo Watchlist'), findsNothing);
     expect(find.text('Create Algo Rule'), findsOneWidget);
     expect(find.byIcon(Icons.bolt_rounded), findsOneWidget);
-    expect(find.text('RELIANCE (10 Qty)'), findsOneWidget);
+    expect(find.text('RELIANCE'), findsWidgets);
+    expect(find.text('Order: 10 Qty'), findsOneWidget);
+    expect(find.text('C-1'), findsWidgets);
 
     // Open Create Algo Rule sheet -> verify Profit Target (%) defaults to 3.0 and Stop Loss (%) defaults to 1.0
     await tester.tap(find.text('Create Algo Rule'));
