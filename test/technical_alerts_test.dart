@@ -1494,13 +1494,23 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Active tab checks: RSI 1M uppercase, C-1 concise clause, no Stocks list, no Fired time
+    // Active tab checks: RSI 1M uppercase, Arrange/Filter controls, C-1 concise clause, no Stocks list, no Fired time
     expect(find.text('RSI 1M'), findsOneWidget);
+    expect(find.text('Arrange'), findsOneWidget);
     expect(find.text('C-1'), findsOneWidget);
     expect(find.text('RSI Crossing Up 55.0'), findsOneWidget);
     expect(find.text('1m'), findsNothing);
     expect(find.textContaining('Stocks ('), findsNothing);
     expect(find.textContaining('Fired:'), findsNothing);
+
+    // Tapping a Group Alert card -> switching to Single Stock leaves search box empty (only hint, no HINDALCO/BTCUSDT!)
+    await tester.tap(find.text('Crypto 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Single Stock'));
+    await tester.pump();
+    expect(find.text('BTCUSDT'), findsNothing);
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
 
     // Switch to History tab: no chart icon, shows "Fired: 07-12-2026 00:15" without Progress View
     await tester.tap(find.text('History (1)'));

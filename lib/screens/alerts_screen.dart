@@ -669,8 +669,12 @@ Future<void> showCreateTechnicalAlertSheet(
           : 'NSE');
   if (selectedMarket == 'BSE') selectedMarket = 'NSE';
 
+  final bool isEditingSingleStock = existingRule != null && !existingRule.isGroupRule;
+  final String initialMarketForEdit = selectedMarket;
   final symbolCtrl = TextEditingController(
-    text: (existingRule?.symbol ?? initialSymbol ?? '').toUpperCase(),
+    text: isEditingSingleStock
+        ? existingRule.symbol.toUpperCase()
+        : (initialSymbol ?? '').toUpperCase(),
   );
   final targetCtrl = TextEditingController(
     text: existingRule != null
@@ -1001,7 +1005,12 @@ Future<void> showCreateTechnicalAlertSheet(
                                     ),
                                   ),
                                 ),
-                                onSelected: (_) => setModalState(() => isGroupTarget = false),
+                                onSelected: (_) => setModalState(() {
+                                  isGroupTarget = false;
+                                  if (!isEditingSingleStock) {
+                                    symbolCtrl.clear();
+                                  }
+                                }),
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -1118,7 +1127,7 @@ Future<void> showCreateTechnicalAlertSheet(
                                           selectedMarket = m.$1;
                                           previewLtp = null;
                                           previewRsi = null;
-                                          if (!isEditing) {
+                                          if (!isEditingSingleStock || m.$1 != initialMarketForEdit) {
                                             symbolCtrl.clear();
                                           }
                                         });
@@ -1617,10 +1626,9 @@ Future<void> showCreateTechnicalAlertSheet(
                                           decoration: InputDecoration(
                                             isDense: true,
                                             border: const OutlineInputBorder(),
-                                            hintText: '0.0',
                                             labelText: comboPriceDownIsUp
-                                                ? 'Min % Up (0 = any green)'
-                                                : 'Min % Down (0 = any red)',
+                                                ? 'Min % Up'
+                                                : 'Min % Down',
                                           ),
                                         ),
                                       ),
@@ -2593,9 +2601,92 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
   late TabController _tabController;
   bool _isCheckingNow = false;
   String _groupMarketFilter = 'ALL';
+  String _groupStockSort = 'CUSTOM';
+  String _groupDayFilter = 'ALL';
+  String _activeFilter = 'ALL';
+  String _activeSort = 'CUSTOM';
   final Set<String> _expandedGroupIds = {};
   Map<String, Quote> _groupQuotes = {};
   String _groupQuotesSig = '';
+
+  Quote? _quoteForSymbol(String s) =>
+      _groupQuotes[s] ?? _groupQuotes['$s.NS'] ?? _groupQuotes['$s.BO'];
+
+  List<String> _filteredSortedGroupSymbols(List<String> symbols) {
+    final out = List<String>.from(symbols);
+    if (_groupDayFilter == 'UP') {
+      out.retainWhere((s) => (_quoteForSymbol(s)?.changePct ?? 0) > 0);
+    } else if (_groupDayFilter == 'DOWN') {
+      out.retainWhere((s) => (_quoteForSymbol(s)?.changePct ?? 0) < 0);
+    }
+    switch (_groupStockSort) {
+      case 'PRICE_DESC':
+        out.sort((a, b) => (_quoteForSymbol(b)?.ltp ?? -1).compareTo(_quoteForSymbol(a)?.ltp ?? -1));
+        break;
+      case 'PRICE_ASC':
+        out.sort((a, b) => (_quoteForSymbol(a)?.ltp ?? double.infinity).compareTo(_quoteForSymbol(b)?.ltp ?? double.infinity));
+        break;
+      case 'DAY_UP_DESC':
+        out.sort((a, b) => (_quoteForSymbol(b)?.changePct ?? -999).compareTo(_quoteForSymbol(a)?.changePct ?? -999));
+        break;
+      case 'DAY_DOWN_ASC':
+        out.sort((a, b) => (_quoteForSymbol(a)?.changePct ?? 999).compareTo(_quoteForSymbol(b)?.changePct ?? 999));
+        break;
+      case 'AZ':
+        out.sort((a, b) => a.compareTo(b));
+        break;
+    }
+    return out;
+  }
+
+  List<TechnicalAlertRule> _filteredSortedAlerts(List<TechnicalAlertRule> alerts) {
+    final out = alerts.where((a) {
+      switch (_activeFilter) {
+        case 'ENABLED':
+          return a.enabled;
+        case 'DISABLED':
+          return !a.enabled;
+        case 'NSE':
+          return !a.isCrypto && !a.isUsStock;
+        case 'CRYPTO':
+          return a.isCrypto;
+        case 'US':
+          return a.isUsStock;
+        case 'GROUP':
+          return a.isGroupRule;
+        case 'SINGLE':
+          return !a.isGroupRule;
+        default:
+          return true;
+      }
+    }).toList();
+
+    switch (_activeSort) {
+      case 'ENABLED_FIRST':
+        out.sort((a, b) => (b.enabled ? 1 : 0).compareTo(a.enabled ? 1 : 0));
+        break;
+      case 'LOCKED_FIRST':
+        int lockedScore(TechnicalAlertRule r) =>
+            r.isGroupRule ? r.groupArmedFlags.values.where((v) => v).length : (r.isArmedLocked ? 1 : 0);
+        out.sort((a, b) => lockedScore(b).compareTo(lockedScore(a)));
+        break;
+      case 'AZ':
+        out.sort((a, b) {
+          final na = (a.isGroupRule ? (a.groupName ?? a.symbol) : a.symbol).toUpperCase();
+          final nb = (b.isGroupRule ? (b.groupName ?? b.symbol) : b.symbol).toUpperCase();
+          return na.compareTo(nb);
+        });
+        break;
+      case 'GROUP_SIZE':
+        out.sort((a, b) => b.groupSymbols.length.compareTo(a.groupSymbols.length));
+        break;
+      case 'MARKET':
+        String mRank(TechnicalAlertRule r) => r.isCrypto ? '0' : (r.isUsStock ? '1' : '2');
+        out.sort((a, b) => mRank(a).compareTo(mRank(b)));
+        break;
+    }
+    return out;
+  }
 
   @override
   void initState() {
@@ -2801,15 +2892,16 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
               ),
               const SizedBox(height: 10),
               if (grp.symbols.isNotEmpty) ...[
-                for (final s in (isExpanded ? grp.symbols : grp.symbols.take(10)))
+                for (final s in (() {
+                  final arranged = _filteredSortedGroupSymbols(grp.symbols);
+                  return isExpanded ? arranged : arranged.take(10);
+                })())
                   _buildMarketSymbolRowCard(
                     context: context,
                     ref: ref,
                     symbol: s,
                     exchange: grp.exchange,
-                    quote: _groupQuotes[s] ??
-                        _groupQuotes['$s.NS'] ??
-                        _groupQuotes['$s.BO'],
+                    quote: _quoteForSymbol(s),
                     showAlertButton: false,
                     margin: const EdgeInsets.only(bottom: 6),
                     backgroundColor: const Color(0xFFF8FAFC),
@@ -3070,34 +3162,127 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
               controller: _tabController,
               children: [
                 // Tab 1: Alerts list (Single Stock + Group MTF Scanner Rules)
-                alerts.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(28),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
+                Builder(
+                  builder: (_) {
+                    final visibleAlerts = _filteredSortedAlerts(alerts);
+                    return alerts.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(28),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.notifications_none_rounded, size: 52, color: Colors.grey.shade400),
+                                  const SizedBox(height: 10),
+                                  const Text(
+                                    'No RSI, EMA, or Group Alerts Yet',
+                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF334155)),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'Tap + Add Alert to set Single-Stock or Group Multi-TF alerts.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : Column(
                             children: [
-                              Icon(Icons.notifications_none_rounded, size: 52, color: Colors.grey.shade400),
-                              const SizedBox(height: 10),
-                              const Text(
-                                'No RSI, EMA, or Group Alerts Yet',
-                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF334155)),
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+                                child: SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    children: [
+                                      PopupMenuButton<String>(
+                                        tooltip: 'Sort / Arrange Alerts',
+                                        onSelected: (v) => setState(() => _activeSort = v),
+                                        itemBuilder: (_) => const [
+                                          PopupMenuItem(value: 'CUSTOM', child: Text('Custom (Default)')),
+                                          PopupMenuItem(value: 'ENABLED_FIRST', child: Text('ON Alerts First')),
+                                          PopupMenuItem(value: 'LOCKED_FIRST', child: Text('Locked / Triggered First')),
+                                          PopupMenuItem(value: 'GROUP_SIZE', child: Text('Group Size (High -> Low)')),
+                                          PopupMenuItem(value: 'MARKET', child: Text('By Market')),
+                                          PopupMenuItem(value: 'AZ', child: Text('Name (A -> Z)')),
+                                        ],
+                                        child: Container(
+                                          margin: const EdgeInsets.only(right: 6),
+                                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                                          decoration: BoxDecoration(
+                                            color: _activeSort != 'CUSTOM' ? const Color(0xFFCCFBF1) : Colors.white,
+                                            borderRadius: BorderRadius.circular(8),
+                                            border: Border.all(
+                                              color: _activeSort != 'CUSTOM' ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(Icons.sort_rounded, size: 15, color: Color(0xFF0F766E)),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                switch (_activeSort) {
+                                                  'ENABLED_FIRST' => 'Sort: ON First',
+                                                  'LOCKED_FIRST' => 'Sort: Locked',
+                                                  'GROUP_SIZE' => 'Sort: Size',
+                                                  'MARKET' => 'Sort: Market',
+                                                  'AZ' => 'Sort: A-Z',
+                                                  _ => 'Arrange',
+                                                },
+                                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      for (final f in const [
+                                        ('ALL', 'All'),
+                                        ('ENABLED', 'ON'),
+                                        ('DISABLED', 'OFF'),
+                                        ('NSE', 'NSE'),
+                                        ('CRYPTO', 'Crypto'),
+                                        ('US', 'US'),
+                                        ('GROUP', 'Groups'),
+                                        ('SINGLE', 'Single'),
+                                      ])
+                                        Padding(
+                                          padding: const EdgeInsets.only(right: 6),
+                                          child: ChoiceChip(
+                                            visualDensity: VisualDensity.compact,
+                                            selected: _activeFilter == f.$1,
+                                            selectedColor: const Color(0xFFEEF2FF),
+                                            label: Text(
+                                              f.$2,
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.bold,
+                                                color: _activeFilter == f.$1
+                                                    ? const Color(0xFF3730A3)
+                                                    : const Color(0xFF475569),
+                                              ),
+                                            ),
+                                            onSelected: (_) => setState(() => _activeFilter = f.$1),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
                               ),
-                              const SizedBox(height: 6),
-                              const Text(
-                                'Tap + Add Alert to set Single-Stock or Group Multi-TF alerts.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(14, 4, 14, 84),
-                        itemCount: alerts.length,
-                        itemBuilder: (context, index) {
-                          final rule = alerts[index];
+                              Expanded(
+                                child: visibleAlerts.isEmpty
+                                    ? const Center(
+                                        child: Text(
+                                          'No alerts match this filter.',
+                                          style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                                        ),
+                                      )
+                                    : ListView.builder(
+                                        padding: const EdgeInsets.fromLTRB(14, 2, 14, 84),
+                                        itemCount: visibleAlerts.length,
+                                        itemBuilder: (context, index) {
+                                          final rule = visibleAlerts[index];
                           final tfBadges = rule.cardTimeframeBadges;
                           final marketTag = rule.isCrypto
                               ? 'CRYPTO'
@@ -3363,6 +3548,11 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                           );
                         },
                       ),
+                              ),
+                            ],
+                          );
+                  },
+                ),
 
                 // Tab 2: Stock Groups Manager (Indian NSE | Crypto | US Stocks separated)
                 Builder(
@@ -3409,6 +3599,73 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                         ),
                                       ),
                                       onSelected: (_) => setState(() => _groupMarketFilter = item.$1),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        // Sort / Arrange + Day Filter strip for stocks inside groups
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (final sOpt in const [
+                                  ('CUSTOM', 'Custom'),
+                                  ('PRICE_DESC', 'Price High -> Low'),
+                                  ('PRICE_ASC', 'Price Low -> High'),
+                                  ('DAY_UP_DESC', 'Day Up %'),
+                                  ('DAY_DOWN_ASC', 'Day Down %'),
+                                  ('AZ', 'A -> Z'),
+                                ])
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: ChoiceChip(
+                                      visualDensity: VisualDensity.compact,
+                                      selected: _groupStockSort == sOpt.$1,
+                                      selectedColor: const Color(0xFFCCFBF1),
+                                      label: Text(
+                                        sOpt.$2,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: _groupStockSort == sOpt.$1
+                                              ? const Color(0xFF0F766E)
+                                              : const Color(0xFF475569),
+                                        ),
+                                      ),
+                                      onSelected: (_) => setState(() => _groupStockSort = sOpt.$1),
+                                    ),
+                                  ),
+                                for (final dOpt in const [
+                                  ('UP', 'Gainers Only'),
+                                  ('DOWN', 'Losers Only'),
+                                ])
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: FilterChip(
+                                      visualDensity: VisualDensity.compact,
+                                      selected: _groupDayFilter == dOpt.$1,
+                                      selectedColor: dOpt.$1 == 'UP'
+                                          ? const Color(0xFFDCFCE7)
+                                          : const Color(0xFFFEE2E2),
+                                      label: Text(
+                                        dOpt.$2,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: _groupDayFilter == dOpt.$1
+                                              ? (dOpt.$1 == 'UP'
+                                                  ? const Color(0xFF15803D)
+                                                  : const Color(0xFFB91C1C))
+                                              : const Color(0xFF475569),
+                                        ),
+                                      ),
+                                      onSelected: (sel) => setState(
+                                        () => _groupDayFilter = sel ? dOpt.$1 : 'ALL',
+                                      ),
                                     ),
                                   ),
                               ],
