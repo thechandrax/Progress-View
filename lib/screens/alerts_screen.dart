@@ -3735,7 +3735,6 @@ class _GlobalMarketTab extends ConsumerStatefulWidget {
 class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
   bool _isCryptoMode = true;
   final TextEditingController _searchCtrl = TextEditingController();
-  bool _isLoading = false;
   Map<String, Quote> _quotes = {};
   List<Map<String, dynamic>> _items = [];
   Timer? _autoRefreshTimer;
@@ -3754,7 +3753,7 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
         });
       });
       _autoRefreshTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) _loadPrices(silent: true);
+        if (mounted) _loadPrices();
       });
     }
   }
@@ -3777,11 +3776,8 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
             .toList();
   }
 
-  Future<void> _loadPrices({bool silent = false}) async {
+  Future<void> _loadPrices() async {
     if (!mounted) return;
-    if (!silent) {
-      setState(() => _isLoading = true);
-    }
     try {
       final svc = ref.read(priceServiceProvider);
       final qText = _searchCtrl.text.trim();
@@ -3802,11 +3798,8 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
         if (fetched.isNotEmpty) {
           _quotes = {..._quotes, ...fetched};
         }
-        _isLoading = false;
       });
-    } catch (_) {
-      if (mounted && !silent) setState(() => _isLoading = false);
-    }
+    } catch (_) {}
   }
 
   @override
@@ -3875,6 +3868,7 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
           child: TextField(
             controller: _searchCtrl,
             textCapitalization: TextCapitalization.characters,
+            onChanged: (_) => setState(() {}),
             onSubmitted: (_) => _loadPrices(),
             decoration: InputDecoration(
               hintText: _isCryptoMode
@@ -3882,14 +3876,14 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
                   : 'Search AAPL, NVDA, TSLA, SPY...',
               hintStyle: const TextStyle(fontSize: 12),
               prefixIcon: const Icon(Icons.search, size: 18, color: Color(0xFF0D9488)),
-              suffixIcon: _isLoading
-                  ? const Padding(
-                      padding: EdgeInsets.all(10),
-                      child: SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0D9488)),
-                      ),
+              suffixIcon: _searchCtrl.text.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear, size: 17, color: Color(0xFF64748B)),
+                      onPressed: () {
+                        _searchCtrl.clear();
+                        setState(() {});
+                        _loadPrices();
+                      },
                     )
                   : null,
               filled: true,

@@ -1671,8 +1671,23 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Trading'), findsOneWidget);
+    expect(find.byIcon(Icons.refresh_rounded), findsNothing);
     expect(find.text('Algo Trading'), findsOneWidget);
     expect(find.text('Demo Trading'), findsOneWidget);
+    expect(find.text('Algo Virtual (₹)'), findsOneWidget);
+    expect(find.text(r'Global USD ($)'), findsOneWidget);
+    expect(find.text('Global USD (Crypto / US)'), findsNothing);
+    expect(find.text('Available'), findsWidgets);
+
+    // Circular collapse button toggles detailed wallet rows cleanly
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_up_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Available'), findsNothing);
+    expect(find.text('Algo Virtual (₹)'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Available'), findsWidgets);
+
     expect(
       tester.getTopLeft(find.text('Algo Trading')).dx,
       lessThan(tester.getTopLeft(find.text('Demo Trading')).dx),
@@ -1687,19 +1702,23 @@ void main() {
     expect(posX, lessThan(anaX));
     expect(anaX, lessThan(watchX));
 
-    // Switch to Demo Trading -> completely separate 0 positions
+    // Switch to Demo Trading -> completely separate 0 positions + Demo Virtual (₹)
     await tester.tap(find.text('Demo Trading'));
     await tester.pumpAndSettle();
     expect(find.text('Positions (0)'), findsOneWidget);
+    expect(find.text('Demo Virtual (₹)'), findsOneWidget);
 
-    // Switch back to Algo -> Watchlist: no Portfolio card, no Fully Auto switch, ON/OFF toggle for Average
+    // Switch back to Algo -> Watchlist: no Portfolio card, no Fully Auto switch, 2-row ON/OFF toggle without (Default)
     await tester.tap(find.text('Algo Trading'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Watchlist (1)'));
     await tester.pumpAndSettle();
-    expect(find.text('Algo Virtual Portfolio'), findsNothing);
+    expect(find.text('Algo Virtual (₹)'), findsNothing);
     expect(find.text('Fully Auto Algo Trading'), findsNothing);
     expect(find.text('Average Stock on Multiple Buys'), findsOneWidget);
+    expect(find.text('ON: Merges repeat buys into one averaged position.'), findsOneWidget);
+    expect(find.text('OFF: Keeps each buy separate.'), findsOneWidget);
+    expect(find.textContaining('(Default)'), findsNothing);
     expect(find.byType(Checkbox), findsNothing);
     expect(find.text('RELIANCE (10 Qty)'), findsOneWidget);
 

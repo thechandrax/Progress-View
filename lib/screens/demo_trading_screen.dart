@@ -40,6 +40,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
   final AlgoTradingService _algoService = AlgoTradingService.instance;
   Timer? _livePriceTimer;
   StreamSubscription<Map<String, Quote>>? _wsQuotesSub;
+  bool _isPortfolioCollapsed = false;
 
   bool get _isAlgoMode => _mode == TradingWorkspaceMode.algo;
 
@@ -442,7 +443,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
               controller: inrCtrl,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
-                labelText: 'India Capital (₹ NSE / F&O)',
+                labelText: 'India Capital (₹)',
                 prefixText: '₹ ',
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
               ),
@@ -452,7 +453,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
               controller: usdCtrl,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
-                labelText: 'Global USD Capital (\$ Crypto / US)',
+                labelText: 'Global USD Capital (\$)',
                 prefixText: r'$ ',
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
               ),
@@ -967,11 +968,10 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
       builder: (ctx) => StatefulBuilder(
         builder: (context, setSheetState) {
           final effectivePrice = isMarketOrder ? ltp : (double.tryParse(limitCtrl.text) ?? ltp);
-          final double effectiveQty = (assetClass == DemoAssetClass.stock && buyByAmount && effectivePrice > 0)
-              ? (isUsd
+          final double effectiveQty =
+              (isUsd && assetClass == DemoAssetClass.stock && buyByAmount && effectivePrice > 0)
                   ? double.parse((investAmount / effectivePrice).toStringAsFixed(6))
-                  : (investAmount / effectivePrice).floorToDouble().clamp(1.0, 1000000.0))
-              : qty;
+                  : qty;
           final marginRequired = _service.calculateRequiredMargin(
             assetClass: assetClass,
             tradeType: selectedTradeType,
@@ -1176,48 +1176,50 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                             }).toList(),
                           ),
                         ] else ...[
-                          // Stock / Crypto / US Investment Amount vs Quantity Mode
-                          Row(
-                            children: [
-                              Expanded(
-                                child: ChoiceChip(
-                                  selected: buyByAmount,
-                                  selectedColor: const Color(0xFFCCFBF1),
-                                  label: Center(
-                                    child: Text(
-                                      'By Amount ($currPrefix)',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.bold,
-                                        color: buyByAmount ? const Color(0xFF0F766E) : const Color(0xFF475569),
+                          // Crypto & US allow By Amount ($) or By Qty; NSE stocks use Quantity only.
+                          if (isUsd) ...[
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: ChoiceChip(
+                                    selected: buyByAmount,
+                                    selectedColor: const Color(0xFFCCFBF1),
+                                    label: Center(
+                                      child: Text(
+                                        'By Amount ($currPrefix)',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.bold,
+                                          color: buyByAmount ? const Color(0xFF0F766E) : const Color(0xFF475569),
+                                        ),
                                       ),
                                     ),
+                                    onSelected: (_) => setSheetState(() => buyByAmount = true),
                                   ),
-                                  onSelected: (_) => setSheetState(() => buyByAmount = true),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: ChoiceChip(
-                                  selected: !buyByAmount,
-                                  selectedColor: const Color(0xFFCCFBF1),
-                                  label: Center(
-                                    child: Text(
-                                      'By Qty (Units)',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.bold,
-                                        color: !buyByAmount ? const Color(0xFF0F766E) : const Color(0xFF475569),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: ChoiceChip(
+                                    selected: !buyByAmount,
+                                    selectedColor: const Color(0xFFCCFBF1),
+                                    label: Center(
+                                      child: Text(
+                                        'By Qty (Units)',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.bold,
+                                          color: !buyByAmount ? const Color(0xFF0F766E) : const Color(0xFF475569),
+                                        ),
                                       ),
                                     ),
+                                    onSelected: (_) => setSheetState(() => buyByAmount = false),
                                   ),
-                                  onSelected: (_) => setSheetState(() => buyByAmount = false),
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          if (buyByAmount) ...[
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                          if (isUsd && buyByAmount) ...[
                             TextField(
                               controller: amountInputCtrl,
                               keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -1235,9 +1237,9 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                             const SizedBox(height: 8),
                             Wrap(
                               spacing: 8,
-                              children: (isUsd ? [50.0, 100.0, 250.0, 500.0] : [5000.0, 10000.0, 25000.0, 50000.0])
+                              children: const [50.0, 100.0, 250.0, 500.0]
                                   .map((amt) => ActionChip(
-                                        label: Text('$currPrefix${amt.toStringAsFixed(0)}'),
+                                        label: Text('\$${amt.toStringAsFixed(0)}'),
                                         onPressed: () => setSheetState(() {
                                           investAmount = amt;
                                           amountInputCtrl.text = amt.toStringAsFixed(0);
@@ -1247,10 +1249,9 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                             ),
                           ] else ...[
                             TextField(
-                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              keyboardType: TextInputType.numberWithOptions(decimal: isUsd),
                               decoration: const InputDecoration(
                                 labelText: 'Quantity / Units',
-                                hintText: 'Enter quantity',
                                 border: OutlineInputBorder(),
                                 prefixIcon: Icon(Icons.layers_outlined, color: Color(0xFF0D9488)),
                               ),
@@ -1511,14 +1512,6 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
             visualDensity: VisualDensity.compact,
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
-            icon: const Icon(Icons.refresh_rounded, size: 20),
-            tooltip: 'Refresh Prices',
-            onPressed: _pollQuotes,
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
             icon: const Icon(Icons.restart_alt_rounded, size: 20, color: Color(0xFFEF4444)),
             tooltip: isAlgo ? 'Reset Algo Account' : 'Reset Demo Account',
             onPressed: _showResetConfirmation,
@@ -1647,6 +1640,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
 
   Widget _buildHeroCapitalCard(DemoTradingSummary summary, {required bool isAlgo}) {
     final isProfit = summary.totalUnrealizedPnl >= 0;
+    final isUsdProfit = summary.usdUnrealizedPnl >= 0;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(14, 10, 14, 6),
@@ -1663,30 +1657,32 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        isAlgo ? 'Algo Virtual Portfolio' : 'Demo Virtual Portfolio',
-                        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
-                      ),
-                      const SizedBox(width: 6),
-                      InkWell(
-                        onTap: () => _showEditCapitalDialog(isAlgo: isAlgo),
-                        child: const Icon(Icons.edit_outlined, size: 14, color: Color(0xFF0D9488)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    formatInr(summary.portfolioValue),
-                    style: const TextStyle(fontSize: 18.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                  ),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          isAlgo ? 'Algo Virtual (₹)' : 'Demo Virtual (₹)',
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+                        ),
+                        const SizedBox(width: 6),
+                        InkWell(
+                          onTap: () => _showEditCapitalDialog(isAlgo: isAlgo),
+                          child: const Icon(Icons.edit_outlined, size: 14, color: Color(0xFF0D9488)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      formatInr(summary.portfolioValue),
+                      style: const TextStyle(fontSize: 18.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                    ),
+                  ],
+                ),
               ),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -1703,118 +1699,163 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                   ),
                 ],
               ),
-            ],
-          ),
-          const Divider(height: 16, thickness: 0.8, color: Color(0xFFF1F5F9)),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Available', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
-                  const SizedBox(height: 2),
-                  Text(
-                    formatInr(summary.availableCash),
-                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+              const SizedBox(width: 8),
+              InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => setState(() => _isPortfolioCollapsed = !_isPortfolioCollapsed),
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                    border: Border.all(color: const Color(0xFF0D9488).withValues(alpha: 0.35)),
                   ),
-                ],
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  const Text('Used Margin', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
-                  const SizedBox(height: 2),
-                  Text(
-                    formatInr(summary.usedMargin),
-                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    _isPortfolioCollapsed
+                        ? Icons.keyboard_arrow_down_rounded
+                        : Icons.keyboard_arrow_up_rounded,
+                    size: 20,
+                    color: const Color(0xFF0D9488),
                   ),
-                ],
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  const Text('Realized P&L', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${summary.totalRealizedPnl >= 0 ? '+' : ''}${formatInr(summary.totalRealizedPnl)}',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.bold,
-                      color: summary.totalRealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const Divider(height: 16, thickness: 0.9, color: Color(0xFFE2E8F0)),
-          // Separate Global USD ($) Wallet for Crypto & US Stocks
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Text(
-                        'Global USD (Crypto / US)',
-                        style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(width: 6),
-                      InkWell(
-                        onTap: () => _showEditCapitalDialog(isAlgo: isAlgo),
-                        child: const Icon(Icons.edit_outlined, size: 13, color: Color(0xFF0D9488)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 1),
-                  Text(
-                    formatUsd(summary.usdPortfolioValue),
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                  ),
-                ],
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  const Text('USD MTM', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
-                  const SizedBox(height: 1),
-                  Text(
-                    '${summary.usdUnrealizedPnl >= 0 ? '+' : ''}${formatUsd(summary.usdUnrealizedPnl)}',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.bold,
-                      color: summary.usdUnrealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Avail: ${formatUsd(summary.usdAvailableCash)}',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
-              ),
-              Text(
-                'Used: ${formatUsd(summary.usdUsedMargin)}',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
-              ),
-              Text(
-                'Realized: ${summary.usdRealizedPnl >= 0 ? '+' : ''}${formatUsd(summary.usdRealizedPnl)}',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: summary.usdRealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
                 ),
               ),
             ],
           ),
+          if (!_isPortfolioCollapsed) ...[
+            const Divider(height: 16, thickness: 0.8, color: Color(0xFFF1F5F9)),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Available', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 2),
+                    Text(
+                      formatInr(summary.availableCash),
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const Text('Used Margin', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 2),
+                    Text(
+                      formatInr(summary.usedMargin),
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    const Text('Realized P&L', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${summary.totalRealizedPnl >= 0 ? '+' : ''}${formatInr(summary.totalRealizedPnl)}',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: summary.totalRealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const Divider(height: 16, thickness: 0.9, color: Color(0xFFE2E8F0)),
+            // Separate Global USD ($) Wallet matching the exact same style & typography as INR
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Text(
+                          'Global USD (\$)',
+                          style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+                        ),
+                        const SizedBox(width: 6),
+                        InkWell(
+                          onTap: () => _showEditCapitalDialog(isAlgo: isAlgo),
+                          child: const Icon(Icons.edit_outlined, size: 14, color: Color(0xFF0D9488)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      formatUsd(summary.usdPortfolioValue),
+                      style: const TextStyle(fontSize: 18.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    const Text("Today's P&L (MTM)", style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${isUsdProfit ? '+' : ''}${formatUsd(summary.usdUnrealizedPnl)}',
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.bold,
+                        color: isUsdProfit ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const Divider(height: 16, thickness: 0.8, color: Color(0xFFF1F5F9)),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Available', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 2),
+                    Text(
+                      formatUsd(summary.usdAvailableCash),
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const Text('Used Margin', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 2),
+                    Text(
+                      formatUsd(summary.usdUsedMargin),
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    const Text('Realized P&L', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${summary.usdRealizedPnl >= 0 ? '+' : ''}${formatUsd(summary.usdRealizedPnl)}',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: summary.usdRealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -2619,9 +2660,14 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                           'Average Stock on Multiple Buys',
                           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
                         ),
-                        SizedBox(height: 2),
+                        SizedBox(height: 3),
                         Text(
-                          'ON: Merges repeat buys into one averaged position. OFF (Default): Keeps each buy separate.',
+                          'ON: Merges repeat buys into one averaged position.',
+                          style: TextStyle(fontSize: 11, color: Color(0xFF0F766E), fontWeight: FontWeight.w500),
+                        ),
+                        SizedBox(height: 1),
+                        Text(
+                          'OFF: Keeps each buy separate.',
                           style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                         ),
                       ],
@@ -2711,16 +2757,41 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                     Row(
                       children: [
                         if (r.isGroupRule)
-                          Container(
-                            width: 32,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEEF2FF),
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: const Color(0xFFC7D2FE)),
-                            ),
-                            child: const Icon(Icons.workspaces_rounded, size: 17, color: Color(0xFF4338CA)),
-                          )
+                          (r.groupSymbols.isNotEmpty
+                              ? SizedBox(
+                                  width: r.groupSymbols.length > 1 ? 42 : 34,
+                                  height: 34,
+                                  child: Stack(
+                                    children: [
+                                      StockLogoAvatar(
+                                        symbol: r.groupSymbols.first,
+                                        exchange: r.exchange,
+                                        size: 32,
+                                        fontSize: 10,
+                                      ),
+                                      if (r.groupSymbols.length > 1)
+                                        Positioned(
+                                          right: 0,
+                                          bottom: 0,
+                                          child: StockLogoAvatar(
+                                            symbol: r.groupSymbols[1],
+                                            exchange: r.exchange,
+                                            size: 20,
+                                            fontSize: 7.5,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                )
+                              : Container(
+                                  width: 32,
+                                  height: 32,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFCCFBF1),
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  child: const Icon(Icons.candlestick_chart_rounded, size: 18, color: Color(0xFF0D9488)),
+                                ))
                         else
                           StockLogoAvatar(
                             symbol: r.symbol,
@@ -2780,6 +2851,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                     ),
                     const Divider(height: 14),
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -2796,8 +2868,8 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                         Expanded(
                           child: Text(
                             r.buyAlertLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            maxLines: 3,
+                            softWrap: true,
                             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
                           ),
                         ),
@@ -2805,6 +2877,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                     ),
                     const SizedBox(height: 6),
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -2821,8 +2894,8 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                         Expanded(
                           child: Text(
                             sellText,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                            maxLines: 3,
+                            softWrap: true,
                             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
                           ),
                         ),
@@ -3064,7 +3137,8 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                           }
                         }),
                         decoration: InputDecoration(
-                          labelText: 'Stock / Symbol (e.g. RELIANCE, BTCUSDT, AAPL)',
+                          labelText: 'Stock / Symbol',
+                          hintText: 'Search RELIANCE, BTCUSDT, AAPL',
                           prefixIcon: const Icon(Icons.search, color: Color(0xFF0D9488)),
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                         ),
@@ -3096,53 +3170,55 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                         ),
                     ],
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ChoiceChip(
-                            selected: !useAmountSizing,
-                            selectedColor: const Color(0xFFCCFBF1),
-                            label: Center(
-                              child: Text(
-                                'Order by Qty',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.bold,
-                                  color: !useAmountSizing ? const Color(0xFF0F766E) : const Color(0xFF475569),
+                    if (activeIsUsd) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ChoiceChip(
+                              selected: useAmountSizing,
+                              selectedColor: const Color(0xFFCCFBF1),
+                              label: Center(
+                                child: Text(
+                                  'Buy by Dollar (\$)',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: useAmountSizing ? const Color(0xFF0F766E) : const Color(0xFF475569),
+                                  ),
                                 ),
                               ),
+                              onSelected: (_) => setModalState(() => useAmountSizing = true),
                             ),
-                            onSelected: (_) => setModalState(() => useAmountSizing = false),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: ChoiceChip(
-                            selected: useAmountSizing,
-                            selectedColor: const Color(0xFFCCFBF1),
-                            label: Center(
-                              child: Text(
-                                'Order by Money ($sizeCurrPrefix)',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.bold,
-                                  color: useAmountSizing ? const Color(0xFF0F766E) : const Color(0xFF475569),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: ChoiceChip(
+                              selected: !useAmountSizing,
+                              selectedColor: const Color(0xFFCCFBF1),
+                              label: Center(
+                                child: Text(
+                                  'Buy by Qty',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: !useAmountSizing ? const Color(0xFF0F766E) : const Color(0xFF475569),
+                                  ),
                                 ),
                               ),
+                              onSelected: (_) => setModalState(() => useAmountSizing = false),
                             ),
-                            onSelected: (_) => setModalState(() => useAmountSizing = true),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    if (useAmountSizing)
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    if (activeIsUsd && useAmountSizing)
                       TextField(
                         controller: amountCtrl,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         decoration: InputDecoration(
-                          labelText: 'Money per Auto-Buy ($sizeCurrPrefix)',
-                          hintText: activeIsUsd ? 'e.g. 100' : 'e.g. 10000',
+                          labelText: 'Dollar Amount per Auto-Buy (\$)',
+                          hintText: '100',
                           prefixText: '$sizeCurrPrefix ',
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                         ),
@@ -3153,6 +3229,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                         keyboardType: TextInputType.number,
                         decoration: InputDecoration(
                           labelText: 'Order Quantity per Auto-Buy',
+                          hintText: '10',
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                         ),
                       ),
@@ -3219,7 +3296,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             decoration: InputDecoration(
                               labelText: 'Profit Target %',
-                              hintText: 'e.g. 5',
+                              hintText: '5.0',
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                             ),
                           ),
@@ -3231,7 +3308,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             decoration: InputDecoration(
                               labelText: 'Stop Loss %',
-                              hintText: 'e.g. 2',
+                              hintText: '2.0',
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                             ),
                           ),
@@ -3284,17 +3361,18 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                           );
                           return;
                         }
-                        final qtyVal = (int.tryParse(qtyCtrl.text.trim()) ?? 10).clamp(1, 1000000);
-                        final amtVal = double.tryParse(amountCtrl.text.trim());
-                        if (useAmountSizing && (amtVal == null || amtVal <= 0)) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Enter a valid Money Amount per Auto-Buy.')),
-                          );
-                          return;
-                        }
                         final resolvedEx = isGroupTarget
                             ? activeGroup!.exchange
                             : inferExchange(cleanSym, singleExchange);
+                        final ruleIsUsd = resolvedEx == 'CRYPTO' || resolvedEx == 'US';
+                        final qtyVal = (int.tryParse(qtyCtrl.text.trim()) ?? 10).clamp(1, 1000000);
+                        final amtVal = double.tryParse(amountCtrl.text.trim());
+                        if (ruleIsUsd && useAmountSizing && (amtVal == null || amtVal <= 0)) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Enter a valid Dollar Amount per Auto-Buy.')),
+                          );
+                          return;
+                        }
                         final buyRule = alerts.where((a) => a.id == buyAlertId).firstOrNull;
                         final sellRule = alerts.where((a) => a.id == sellAlertId).firstOrNull;
                         final rule = DemoAlgoRule(
@@ -3305,7 +3383,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                           groupName: isGroupTarget ? activeGroup!.name : null,
                           groupSymbols: isGroupTarget ? activeGroup!.symbols : const [],
                           qty: qtyVal,
-                          buyAmount: useAmountSizing ? amtVal : null,
+                          buyAmount: (ruleIsUsd && useAmountSizing) ? amtVal : null,
                           buyAlertId: buyAlertId,
                           buyAlertLabel: buyRule != null ? alertLabel(buyRule) : 'None',
                           sellAlertId: sellAlertId,
@@ -3358,7 +3436,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
             const SizedBox(width: 10),
             Expanded(
               child: _buildMetricTile(
-                title: 'INR Realized P&L',
+                title: 'Realized P&L (₹)',
                 value: '${summary.totalRealizedPnl >= 0 ? '+' : ''}${formatInr(summary.totalRealizedPnl)}',
                 color: summary.totalRealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
                 subtitle: '${summary.closedTradesCount} Closed Trades',
@@ -3369,7 +3447,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
         if (summary.usdRealizedPnl != 0 || summary.hasUsdActivity) ...[
           const SizedBox(height: 10),
           _buildMetricTile(
-            title: 'USD Realized P&L (Crypto / US)',
+            title: 'Realized P&L (\$)',
             value: '${summary.usdRealizedPnl >= 0 ? '+' : ''}${formatUsd(summary.usdRealizedPnl)}',
             color: summary.usdRealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
             subtitle: 'Avail: ${formatUsd(summary.usdAvailableCash)}',
