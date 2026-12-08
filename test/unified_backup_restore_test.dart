@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' hide Transaction;
@@ -86,8 +86,8 @@ void main() {
 
       expect(demoService.openPositions.isNotEmpty, true);
 
-      // 5. Export Full Backup Map
-      final backupMap = await syncService.exportFullBackupMap();
+      // 5. Export Full Backup Map for Cloud Sync
+      final backupMap = await syncService.exportFullBackupMap(forCloud: true);
 
       expect(backupMap['app'], 'Progress Plus');
       expect((backupMap['accounts'] as List).isNotEmpty, true);
@@ -102,8 +102,8 @@ void main() {
       expect(savedAvgList.length, 1);
       expect(savedAvgList[0]['stock_name'], 'HDFC BANK');
 
-      // 6. Test JSON conversion
-      final jsonStr = await syncService.exportBackupJson();
+      // 6. Test Cloud Payload Serialization
+      final jsonStr = jsonEncode(backupMap);
       expect(jsonStr.contains('Progress Plus'), true);
       expect(jsonStr.contains('HDFC BANK'), true);
       expect(jsonStr.contains('NKM DHAN'), true);
@@ -136,45 +136,39 @@ void main() {
       expect(demoService.openPositions.any((p) => p.symbol.contains('NIFTY')), true);
     });
 
-    test('Exports and Auto-Connects Google Profile, Sync Time, and Watchlist after Reinstall', () async {
+    test('Fresh install remains empty until logged into Cloud Account (no local/external restore)', () async {
       final db = AppDb.instance;
       final repo = PortfolioRepository(db);
       final syncService = CloudBackupService(repo);
 
-      await syncService.linkGoogleAccount('trader@gmail.com', 'Progress Trader');
       await repo.addAccount(
         Account(
-          name: 'Reinstall Test',
+          name: 'Pre-Uninstall',
           broker: 'ANGEL',
           cashBalance: 25000.0,
           colorHex: '#0D9488',
           createdAt: DateTime.now(),
         ),
       );
-      await syncService.syncToGoogleCloud();
-
-      final backupMap = await syncService.exportFullBackupMap();
-      expect(backupMap.containsKey('google_profile'), true);
-      expect(backupMap.containsKey('last_sync_time'), true);
-      expect(backupMap.containsKey('news_watchlist'), true);
+      final backupMap = await syncService.exportFullBackupMap(forCloud: true);
 
       // Simulate fresh uninstall/reinstall state
       final sqliteDb = await repo.database;
       await sqliteDb.delete('transactions');
       await sqliteDb.delete('accounts');
-      await syncService.unlinkGoogleAccount();
-      expect(await syncService.getGoogleUser(), isNull);
-      expect(await syncService.getLastSyncTime(), isNull);
+      await LocalStorageSync.saveSavedAverages([]);
+      await DemoTradingService.instance.resetDemoAccount();
+      await syncService.purgeLegacyExternalBackups();
 
-      // Restore from backup map
-      final res = await syncService.restoreFromData(backupMap, source: 'Device Backup Vault');
-      expect(res.success, true);
+      // Logged-out fresh install must stay empty and never restore local/external backups
+      final autoRestored = await syncService.checkAndRestoreIfEmpty();
+      expect(autoRestored, isFalse);
+      expect(await repo.getAccounts(), isEmpty);
 
-      final restoredProfile = await syncService.getGoogleUser();
-      expect(restoredProfile, isNotNull);
-      expect(restoredProfile!.email, 'trader@gmail.com');
-      expect(restoredProfile.displayName, 'Progress Trader');
-      expect(await syncService.getLastSyncTime(), isNotNull);
+      // Signing in restores full data from Supabase Cloud snapshot
+      final res = await syncService.restoreFromData(backupMap, source: 'Supabase Cloud', pushToCloud: false);
+      expect(res.success, isTrue);
+      expect((await repo.getAccounts()).any((a) => a.name == 'Pre-Uninstall'), isTrue);
     });
 
     test('deleteHoldingFromAccount removes target stock transactions and tax lots cleanly', () async {
@@ -244,35 +238,6 @@ void main() {
       expect(namTxns, isEmpty);
       expect(namLots, isEmpty);
       expect(otherTxns.length, 1);
-    });
-
-    test('cleanupDuplicateBackupsInDir removes numbered copies and keeps single canonical file', () async {
-      final tempDir = await Directory.systemTemp.createTemp('pp_backup_dedup_');
-      try {
-        final canonical = File('${tempDir.path}/progress_plus.json');
-        final dup1 = File('${tempDir.path}/progress_plus (1).json');
-        final dup6 = File('${tempDir.path}/progress_plus (6).json');
-        final prefixedCanonical = File('${tempDir.path}/Progress Plus_progress_plus.json');
-        final prefixedDup = File('${tempDir.path}/Progress Plus_progress_plus (2).json');
-
-        await canonical.writeAsString('{}');
-        await dup1.writeAsString('{}');
-        await dup6.writeAsString('{}');
-        await prefixedCanonical.writeAsString('{}');
-        await prefixedDup.writeAsString('{}');
-
-        await CloudBackupService.cleanupDuplicateBackupsInDir(tempDir);
-
-        expect(await canonical.exists(), isTrue);
-        expect(await prefixedCanonical.exists(), isTrue);
-        expect(await dup1.exists(), isFalse);
-        expect(await dup6.exists(), isFalse);
-        expect(await prefixedDup.exists(), isFalse);
-      } finally {
-        if (await tempDir.exists()) {
-          await tempDir.delete(recursive: true);
-        }
-      }
     });
   });
 }

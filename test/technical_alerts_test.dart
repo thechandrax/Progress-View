@@ -1559,6 +1559,7 @@ void main() {
     expect(find.text('Create Account & Save to Cloud'), findsOneWidget);
     expect(find.text('What Saves Automatically in Supabase Cloud'), findsOneWidget);
     expect(find.text('Multi-Phone Live Sync & Alerts'), findsOneWidget);
+    expect(find.text('Local File Backup & JSON Export'), findsNothing);
 
     // Verify timestamp comparison & tracking used by 2-phone live sync
     expect(CentralServerClient.isRemoteTimestampNewer('2026-12-08T10:00:05Z', ''), isTrue);

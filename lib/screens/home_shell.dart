@@ -53,11 +53,6 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
-      CloudBackupService.registerPermissionUpdateHandler((granted) {
-        if (granted && mounted) {
-          _checkAutoRestore();
-        }
-      });
       CloudBackupService.registerOpenChartHandler((sym, exch, tf) {
         if (mounted) _openChartFromNotification(sym, exch, tf);
       });
@@ -123,8 +118,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
       _startNewsMonitoring();
       _startTechnicalAlertMonitoring();
       _checkPendingNotificationChart();
-      _checkAutoRestore();
-      _checkStoragePermissionOnLaunch();
+      _purgeLegacyBackupsAndCheckRestore();
       _startAutoBackup();
     });
   }
@@ -179,32 +173,23 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     });
   }
 
-  Future<void> _checkStoragePermissionOnLaunch() async {
+  Future<void> _purgeLegacyBackupsAndCheckRestore() async {
     if (Platform.environment.containsKey('FLUTTER_TEST')) return;
     try {
-      final syncService = ref.read(cloudBackupServiceProvider);
-      final hasPerm = await syncService.hasStoragePermission();
-      if (!hasPerm) {
-        final granted = await syncService.requestStoragePermission();
-        if (granted && mounted) {
-          await _checkAutoRestore();
-        }
-      }
+      await ref.read(cloudBackupServiceProvider).purgeLegacyExternalBackups();
     } catch (_) {}
+    await _checkAutoRestore();
   }
 
   void _startAutoBackup() {
     if (Platform.environment.containsKey('FLUTTER_TEST')) return;
-    // Auto-backup in 1 hour interval for accounts, stocks, demo trading and averages
+    // Auto-sync full snapshot to Supabase Cloud in 1 hour intervals when signed in
     _autoBackupTimer = Timer.periodic(const Duration(hours: 1), (_) async {
       try {
-        final syncService = ref.read(cloudBackupServiceProvider);
-        await syncService.saveBackupToFile();
         if (CentralServerClient.instance.isLoggedIn) {
-          await syncService.syncFullSnapshotToCloud();
+          await ref.read(cloudBackupServiceProvider).syncFullSnapshotToCloud();
+          if (mounted) ref.invalidate(lastSyncTimeProvider);
         }
-        if (mounted) ref.invalidate(lastSyncTimeProvider);
-        debugPrint('Progress Plus: 1-hour interval auto-backup saved successfully.');
       } catch (e) {
         debugPrint('Auto-backup error: $e');
       }

@@ -1,9 +1,7 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
-import '../demo_trading/demo_trading_service.dart';
 
 class LocalStorageSync {
   static const String _kAccountsKey = 'alphatrack_persisted_accounts_v1';
@@ -19,17 +17,6 @@ class LocalStorageSync {
       onExternalSyncNeeded?.call();
     }
   }
-
-  static const List<String> candidateBackupPaths = [
-    '/storage/emulated/0/Download/Progress Plus/progress_plus.json',
-    '/storage/emulated/0/Download/progress_plus.json',
-    '/storage/emulated/0/Download/Progress Plus_progress_plus.json',
-    '/storage/emulated/0/Documents/Progress Plus/progress_plus.json',
-    '/storage/emulated/0/Documents/progress_plus.json',
-    '/sdcard/Download/Progress Plus/progress_plus.json',
-    '/sdcard/Download/progress_plus.json',
-    'progress_plus.json',
-  ];
 
   // 1. Persist entire DB state to local SharedPreferences
   static Future<void> persistAll(Database db) async {
@@ -59,44 +46,6 @@ class LocalStorageSync {
       // Check how many transactions and accounts are currently in DB
       final currentTxs = await db.query('transactions');
       final currentAccounts = await db.query('accounts');
-
-      // If DB is completely empty and SharedPreferences is empty (e.g. after uninstall/reinstall),
-      // look for an existing backup file on the device
-      if (currentTxs.isEmpty && currentAccounts.isEmpty && (txsJson == null || txsJson.isEmpty)) {
-        for (final path in candidateBackupPaths) {
-          try {
-            final file = File(path);
-            if (await file.exists()) {
-              final content = await file.readAsString();
-              if (content.trim().isNotEmpty) {
-                final Map<String, dynamic> data = jsonDecode(content);
-                debugPrint('LocalStorageSync: Found offline backup file at $path. Restoring...');
-
-                if (data.containsKey('accounts')) {
-                  final accts = (data['accounts'] as List);
-                  accountsJson = jsonEncode(accts);
-                  await prefs.setString(_kAccountsKey, accountsJson);
-                }
-                if (data.containsKey('transactions')) {
-                  final txs = (data['transactions'] as List);
-                  txsJson = jsonEncode(txs);
-                  await prefs.setString(_kTransactionsKey, txsJson);
-                }
-                if (data.containsKey('saved_averages')) {
-                  final avgs = (data['saved_averages'] as List);
-                  await prefs.setString(_kSavedAveragesKey, jsonEncode(avgs));
-                }
-                if (data.containsKey('demo_trading') && data['demo_trading'] is Map) {
-                  await DemoTradingService.instance.restoreState(
-                    Map<String, dynamic>.from(data['demo_trading'] as Map),
-                  );
-                }
-                break;
-              }
-            }
-          } catch (_) {}
-        }
-      }
 
       // Only restore transactions if the local SQLite DB is completely empty (never overwrite existing trades!)
       if (currentTxs.isEmpty && txsJson != null && txsJson.isNotEmpty) {

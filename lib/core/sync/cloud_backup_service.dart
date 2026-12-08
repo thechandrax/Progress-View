@@ -71,15 +71,11 @@ class CloudBackupService {
   static const MethodChannel _systemChannel =
       MethodChannel('com.example.stock_tracker/system_notifications');
 
-  static void Function(bool granted)? _permissionHandler;
   static void Function(String symbol, String exchange, String timeframe)? _openChartHandler;
 
   static void _ensureMethodHandler() {
     _systemChannel.setMethodCallHandler((call) async {
-      if (call.method == 'onPermissionsUpdated') {
-        final granted = (call.arguments as bool?) ?? false;
-        _permissionHandler?.call(granted);
-      } else if (call.method == 'openStockChart') {
+      if (call.method == 'openStockChart') {
         if (call.arguments is Map) {
           final args = Map<String, dynamic>.from(call.arguments as Map);
           final sym = args['symbol']?.toString().trim().toUpperCase() ?? '';
@@ -91,11 +87,6 @@ class CloudBackupService {
         }
       }
     });
-  }
-
-  static void registerPermissionUpdateHandler(void Function(bool granted) onResult) {
-    _permissionHandler = onResult;
-    _ensureMethodHandler();
   }
 
   static void registerOpenChartHandler(
@@ -121,19 +112,6 @@ class CloudBackupService {
     } catch (_) {}
     return null;
   }
-
-  static const List<String> candidateBackupPaths = [
-    '/storage/emulated/0/Download/Progress Plus/progress_plus.json',
-    '/storage/emulated/0/Android/data/com.example.stock_tracker/files/progress_plus.json',
-    '/storage/emulated/0/Android/data/com.example.stock_tracker/files/Progress Plus/progress_plus.json',
-    '/storage/emulated/0/Download/progress_plus.json',
-    '/storage/emulated/0/Download/Progress Plus_progress_plus.json',
-    '/storage/emulated/0/Documents/Progress Plus/progress_plus.json',
-    '/storage/emulated/0/Documents/progress_plus.json',
-    '/sdcard/Download/Progress Plus/progress_plus.json',
-    '/sdcard/Download/progress_plus.json',
-    'progress_plus.json',
-  ];
 
   final PortfolioRepository _repo;
 
@@ -252,33 +230,32 @@ class CloudBackupService {
     return fullData;
   }
 
-  // 3. JSON Export string
-  Future<String> exportBackupJson() async {
-    final fullData = await exportFullBackupMap();
-    return const JsonEncoder.withIndent('  ').convert(fullData);
-  }
-
-  // 4. Auto-save snapshot into local SharedPreferences AND external cross-uninstall MediaStore vault
+  // Cloud-only sync hook (no external file or local JSON backup is written to device storage)
   Future<void> autoSaveLocalSnapshot() async {
     try {
-      final jsonStr = await exportBackupJson();
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_kLocalBackupKey, jsonStr);
-      await prefs.setString(_kLastSyncTimeKey, DateTime.now().toIso8601String());
-
-      // Keep external MediaStore JSON + PNG Vault up to date in background (survives uninstall!)
-      try {
-        await _systemChannel.invokeMethod<String>('saveBackupExternal', {'json': jsonStr});
-      } catch (_) {}
-
-      // Auto-sync Profiles, Holdings, Demo Trading, Saved Averages & Alerts to Supabase when logged in
       if (!Platform.environment.containsKey('FLUTTER_TEST') &&
           CentralServerClient.instance.isLoggedIn) {
         unawaited(syncFullSnapshotToCloud());
       }
     } catch (e) {
-      debugPrint('Auto-save snapshot error: $e');
+      debugPrint('Cloud auto-sync notice: $e');
     }
+  }
+
+  /// Removes any legacy external JSON/PNG backup files & snapshot keys left from older builds.
+  Future<void> purgeLegacyExternalBackups() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_kLocalBackupKey);
+      if (!CentralServerClient.instance.isLoggedIn) {
+        await prefs.remove(_kGoogleProfileKey);
+      }
+      if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+        try {
+          await _systemChannel.invokeMethod<dynamic>('purgeLegacyExternalBackups');
+        } catch (_) {}
+      }
+    } catch (_) {}
   }
 
   /// Pushes complete portfolio snapshot (Profiles, Transactions, Demo Trading, Saved Averages, Alerts) to Supabase cloud.
@@ -373,73 +350,6 @@ class CloudBackupService {
     );
   }
 
-  // 5. Save backup file to device downloads / MediaStore PNG Vault / documents directories
-  Future<String?> saveBackupToFile() async {
-    try {
-      final jsonStr = await exportBackupJson();
-
-      // Persist to SharedPreferences
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_kLocalBackupKey, jsonStr);
-      await prefs.setString(_kLastSyncTimeKey, DateTime.now().toIso8601String());
-
-      String? primaryPath;
-
-      // Primary Android 10-15 method: MediaStore.Downloads JSON + MediaStore.Images PNG Vault
-      try {
-        final nativeSaved = await _systemChannel.invokeMethod<String>('saveBackupExternal', {'json': jsonStr});
-        if (nativeSaved != null && nativeSaved.isNotEmpty) {
-          primaryPath = nativeSaved;
-        }
-      } catch (_) {}
-
-      final candidateDirs = [
-        Directory('/storage/emulated/0/Download/Progress Plus'),
-        Directory('/storage/emulated/0/Android/data/com.example.stock_tracker/files/Progress Plus'),
-        Directory('/storage/emulated/0/Android/data/com.example.stock_tracker/files'),
-        Directory('/storage/emulated/0/Download'),
-        Directory('/storage/emulated/0/Documents/Progress Plus'),
-        Directory('/storage/emulated/0/Documents'),
-        Directory('/sdcard/Download/Progress Plus'),
-        Directory('/sdcard/Download'),
-      ];
-
-      for (final dir in candidateDirs) {
-        try {
-          if (!await dir.exists()) {
-            await dir.create(recursive: true);
-          }
-          await cleanupDuplicateBackupsInDir(dir);
-          final filePath = dir.path.endsWith('Progress Plus')
-              ? '${dir.path}/progress_plus.json'
-              : '${dir.path}/Progress Plus_progress_plus.json';
-          final file = File(filePath);
-          await file.writeAsString(jsonStr, flush: true);
-          debugPrint('Successfully saved backup to ${file.path}');
-          primaryPath ??= 'Downloads/Progress Plus/progress_plus.json';
-        } catch (e) {
-          debugPrint('Notice saving to ${dir.path}: $e');
-        }
-      }
-
-      // Also save locally for Windows / testing / Desktop
-      try {
-        final localFile = File('progress_plus.json');
-        await localFile.writeAsString(jsonStr);
-        primaryPath ??= 'progress_plus.json';
-      } catch (_) {}
-
-      return primaryPath ?? 'Downloads/Progress Plus/progress_plus.json';
-    } catch (e) {
-      debugPrint('saveBackupToFile error: $e');
-      return null;
-    }
-  }
-
-  static final RegExp _kDuplicateBackupFileRegex = RegExp(
-    r'^(progress_plus|Progress Plus_progress_plus)\s*\(\d+\)\.json$',
-    caseSensitive: false,
-  );
   bool _isPulling = false;
 
   /// Pulls newer cloud state (alerts, groups, settings, portfolio, demo/algo trading) from the server without bouncing writes back.
@@ -484,52 +394,10 @@ class CloudBackupService {
     }
   }
 
-  /// Removes numbered duplicate backup files like `progress_plus (1).json` so one canonical file is updated in place.
-  static Future<void> cleanupDuplicateBackupsInDir(Directory dir) async {
-    try {
-      if (!await dir.exists()) return;
-      await for (final entity in dir.list(followLinks: false)) {
-        if (entity is File) {
-          final name = entity.uri.pathSegments.isNotEmpty
-              ? entity.uri.pathSegments.last
-              : entity.path.split(Platform.pathSeparator).last;
-          if (_kDuplicateBackupFileRegex.hasMatch(name)) {
-            try {
-              await entity.delete();
-            } catch (_) {}
-          }
-        }
-      }
-    } catch (_) {}
-  }
-
-  // 6. Find the newest backup file on the device
-  Future<File?> findLatestBackupFile() async {
-    File? newestFile;
-    DateTime? newestTime;
-
-    for (final path in candidateBackupPaths) {
-      try {
-        final file = File(path);
-        if (await file.exists()) {
-          final len = await file.length();
-          if (len > 10) {
-            final mod = await file.lastModified();
-            if (newestTime == null || mod.isAfter(newestTime)) {
-              newestTime = mod;
-              newestFile = file;
-            }
-          }
-        }
-      } catch (_) {}
-    }
-    return newestFile;
-  }
-
-  // 7. Complete restore from parsed map
+  // 7. Complete restore from parsed cloud snapshot map
   Future<RestoreResult> restoreFromData(
     Map<String, dynamic> data, {
-    String source = 'Local Backup',
+    String source = 'Supabase Cloud',
     bool pushToCloud = true,
   }) async {
     LocalStorageSync.suppressSyncCallback = true;
@@ -582,21 +450,10 @@ class CloudBackupService {
         }
       }
 
-      // 5. Restore Google Profile & Auto-Connect Cloud Drive Sync Status
-      final hasMeaningfulData = accountsCount > 0 ||
-          txCount > 0 ||
-          demoPositionsCount > 0 ||
-          savedAveragesCount > 0;
+      // 5. Restore Google Profile if present in snapshot
       if (data.containsKey('google_profile') && data['google_profile'] is Map) {
         final profileMap = Map<String, dynamic>.from(data['google_profile'] as Map);
         await prefs.setString(_kGoogleProfileKey, jsonEncode(profileMap));
-      } else if (hasMeaningfulData && !prefs.containsKey(_kGoogleProfileKey)) {
-        final autoProfile = GoogleUserProfile(
-          email: 'Auto-synced with Device Vault',
-          displayName: 'Cloud Drive Save System',
-          linkedAt: DateTime.now(),
-        );
-        await prefs.setString(_kGoogleProfileKey, jsonEncode(autoProfile.toMap()));
       }
 
       // 6. Restore Last Sync Time
@@ -660,8 +517,7 @@ class CloudBackupService {
         );
       }
 
-      // 8. Update local snapshot and SQLite persistent cache
-      await prefs.setString(_kLocalBackupKey, jsonEncode(data));
+      // 8. Update SQLite persistent cache (never persist an external local backup snapshot)
       final db = await _repo.database;
       await LocalStorageSync.persistAll(db);
 
@@ -710,157 +566,12 @@ class CloudBackupService {
         hasGoogle;
   }
 
-  DateTime _backupTimestamp(Map<String, dynamic> data) {
-    final exported = data['exported_at'] as String?;
-    if (exported != null) {
-      final dt = DateTime.tryParse(exported);
-      if (dt != null) return dt;
-    }
-    return DateTime.fromMillisecondsSinceEpoch(0);
-  }
-
-  // 8. Restore from newest available external backup (MediaStore Vault / Downloads) or internal snapshot
-  Future<RestoreResult> restoreFromLocalBackup() async {
-    try {
-      final candidates = <({String source, Map<String, dynamic> data, DateTime ts})>[];
-
-      // 1. Native Android MediaStore Vault (Pictures/Progress Plus PNG Vault + Downloads JSON + direct files)
-      try {
-        final nativeList = await _systemChannel.invokeMethod<List<dynamic>>('readAllExternalBackups');
-        if (nativeList != null) {
-          for (final item in nativeList) {
-            if (item is Map) {
-              final src = item['source']?.toString() ?? 'Device Backup Vault';
-              final jsonStr = item['json']?.toString();
-              if (jsonStr != null && jsonStr.trim().isNotEmpty) {
-                try {
-                  final map = jsonDecode(jsonStr) as Map<String, dynamic>;
-                  if (_backupHasData(map)) {
-                    candidates.add((source: src, data: map, ts: _backupTimestamp(map)));
-                  }
-                } catch (_) {}
-              }
-            }
-          }
-        }
-      } catch (_) {}
-
-      // 2. Direct Dart file paths fallback (Desktop / Windows / Android <= 10 / App storage)
-      for (final path in candidateBackupPaths) {
-        String? content;
-        try {
-          final file = File(path);
-          if (await file.exists()) {
-            content = await file.readAsString();
-          }
-        } catch (_) {
-          try {
-            content = await _systemChannel.invokeMethod<String>('readBackupFile', {'path': path});
-          } catch (_) {}
-        }
-
-        if (content != null && content.trim().isNotEmpty) {
-          try {
-            final data = jsonDecode(content) as Map<String, dynamic>;
-            if (_backupHasData(data)) {
-              final displaySource = path.contains('Download')
-                  ? 'Downloads/Progress Plus/progress_plus.json'
-                  : (path.contains('Android/data') ? 'App Storage Backup' : path);
-              candidates.add((source: displaySource, data: data, ts: _backupTimestamp(data)));
-            }
-          } catch (_) {}
-        }
-      }
-
-      // 3. Persistent SharedPreferences internal snapshot
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_kLocalBackupKey);
-      if (raw != null && raw.trim().isNotEmpty) {
-        try {
-          final data = jsonDecode(raw) as Map<String, dynamic>;
-          if (_backupHasData(data)) {
-            candidates.add((source: 'Device Internal Snapshot', data: data, ts: _backupTimestamp(data)));
-          }
-        } catch (_) {}
-      }
-
-      if (candidates.isNotEmpty) {
-        // Pick the newest backup by exported_at timestamp
-        candidates.sort((a, b) => b.ts.compareTo(a.ts));
-        final best = candidates.first;
-        return await restoreFromData(best.data, source: best.source);
-      }
-
-      return const RestoreResult(
-        success: false,
-        message: 'No existing backup found automatically. Tap Restore File to pick a backup from Downloads.',
-      );
-    } catch (e) {
-      // If any unexpected exception occurred, check internal snapshot before reporting error
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        final raw = prefs.getString(_kLocalBackupKey);
-        if (raw != null && raw.trim().isNotEmpty) {
-          final data = jsonDecode(raw) as Map<String, dynamic>;
-          return await restoreFromData(data, source: 'Device Internal Snapshot (Auto-Recovered)');
-        }
-      } catch (_) {}
-
-      final errorMsg = e.toString().contains('Permission denied') || e.toString().contains('errno = 13')
-          ? 'Storage permission needed to read backup files. Please allow permission or pick your backup file.'
-          : 'Error during restore: $e';
-      return RestoreResult(
-        success: false,
-        message: errorMsg,
-        error: e.toString(),
-      );
-    }
-  }
-
-  /// Open Android's native SAF File Picker so any backup file (.json or .png) can always be picked without special permissions
-  Future<RestoreResult> pickAndRestoreFromFile() async {
-    try {
-      final content = await _systemChannel.invokeMethod<String>('pickBackupFileSaf');
-      if (content == null || content.trim().isEmpty) {
-        return const RestoreResult(
-          success: false,
-          message: 'No backup file selected.',
-        );
-      }
-      final data = jsonDecode(content) as Map<String, dynamic>;
-      return await restoreFromData(data, source: 'Selected Backup File');
-    } catch (e) {
-      return RestoreResult(
-        success: false,
-        message: 'Could not read selected backup file: $e',
-        error: e.toString(),
-      );
-    }
-  }
-
-  // Check if external storage permission is granted
-  Future<bool> hasStoragePermission() async {
-    try {
-      final res = await _systemChannel.invokeMethod<bool>('checkStoragePermission');
-      return res ?? false;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  // Request external storage permission (returns whether permission is granted)
-  Future<bool> requestStoragePermission() async {
-    try {
-      final res = await _systemChannel.invokeMethod<bool>('requestStoragePermission');
-      return res ?? false;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  // 9. Check and auto-restore if app is fresh/empty (e.g. after uninstall/reinstall)
+  /// Only restores when signed into a Cloud Account; fresh installs start completely empty until Sign In.
   Future<bool> checkAndRestoreIfEmpty() async {
     try {
+      if (!CentralServerClient.instance.isLoggedIn) {
+        return false;
+      }
       final accounts = await _repo.getAccounts();
       final txs = await _repo.getTransactions();
       await DemoTradingService.instance.ensureLoaded();
@@ -871,29 +582,10 @@ class CloudBackupService {
           AlgoTradingService.instance.closedTrades.isEmpty &&
           AlgoTradingService.instance.algoRules.isEmpty;
       final savedAvgs = await LocalStorageSync.getSavedAverages();
-      final googleUser = await getGoogleUser();
 
-      if (accounts.isEmpty &&
-          txs.isEmpty &&
-          demoEmpty &&
-          savedAvgs.isEmpty &&
-          CentralServerClient.instance.isLoggedIn) {
+      if (accounts.isEmpty && txs.isEmpty && demoEmpty && savedAvgs.isEmpty) {
         final cloudRes = await restoreFromCloudAccount();
         if (cloudRes.success) {
-          return true;
-        }
-      }
-
-      if (accounts.isEmpty &&
-          txs.isEmpty &&
-          demoEmpty &&
-          savedAvgs.isEmpty &&
-          googleUser == null) {
-        final result = await restoreFromLocalBackup();
-        if (result.success) {
-          debugPrint('Progress Plus: Auto-restored data from ${result.source}!');
-          // Re-persist to external MediaStore owned by this new install so future syncs stay connected
-          await saveBackupToFile();
           return true;
         }
       }
@@ -901,33 +593,5 @@ class CloudBackupService {
       debugPrint('Check and restore error: $e');
     }
     return false;
-  }
-
-  // 10. Sync to Cloud (Supabase when logged in) & Device Backup File
-  Future<bool> syncToGoogleCloud() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final filePath = await saveBackupToFile();
-      final cloudOk = await syncFullSnapshotToCloud();
-
-      final now = DateTime.now();
-      await prefs.setString(_kLastSyncTimeKey, now.toIso8601String());
-      return cloudOk || filePath != null;
-    } catch (e) {
-      debugPrint('Google sync error: $e');
-      return false;
-    }
-  }
-
-  // 11. Restore from Cloud Backup / Local File
-  Future<bool> restoreFromGoogleCloud() async {
-    final result = await restoreFromLocalBackup();
-    return result.success;
-  }
-
-  // 12. JSON Import string
-  Future<RestoreResult> importBackupJson(String jsonStr) async {
-    final data = jsonDecode(jsonStr) as Map<String, dynamic>;
-    return await restoreFromData(data, source: 'Imported JSON');
   }
 }

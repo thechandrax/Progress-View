@@ -126,20 +126,15 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "saveBackupExternal" -> {
-                    val jsonStr = call.argument<String>("json")
-                    if (jsonStr.isNullOrBlank()) {
-                        result.success(null)
-                        return@setMethodCallHandler
-                    }
-                    Thread {
-                        val savedPath = saveExternalBackupFiles(jsonStr)
-                        runOnUiThread { result.success(savedPath) }
-                    }.start()
+                    result.success(null)
                 }
                 "readAllExternalBackups" -> {
+                    result.success(emptyList<Map<String, String>>())
+                }
+                "purgeLegacyExternalBackups" -> {
                     Thread {
-                        val backups = readAllExternalBackupsNative()
-                        runOnUiThread { result.success(backups) }
+                        purgeLegacyExternalBackupFiles()
+                        runOnUiThread { result.success(true) }
                     }.start()
                 }
                 "pickBackupFileSaf" -> {
@@ -290,21 +285,45 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun requestStartupPermissions() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        val toRequest = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_CODE_STARTUP_PERMS)
+        }
+    }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                toRequest.add(android.Manifest.permission.POST_NOTIFICATIONS)
-            }
+    private fun purgeLegacyExternalBackupFiles() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                contentResolver.delete(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
+                    arrayOf("progress_plus_vault%")
+                )
+            } catch (_: Exception) {}
+            try {
+                contentResolver.delete(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
+                    arrayOf("%progress_plus%")
+                )
+            } catch (_: Exception) {}
         }
-        for (perm in requiredStoragePermissions()) {
-            if (checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                toRequest.add(perm)
-            }
-        }
-        if (toRequest.isNotEmpty()) {
-            requestPermissions(toRequest.toTypedArray(), REQ_CODE_STARTUP_PERMS)
+        val legacyTargets = listOf(
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Progress Plus"),
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "progress_plus.json"),
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Progress Plus_progress_plus.json"),
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "Progress Plus"),
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "progress_plus.json"),
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Progress Plus"),
+            getExternalFilesDir(null)?.let { File(it, "progress_plus.json") },
+            getExternalFilesDir(null)?.let { File(it, "Progress Plus") }
+        )
+        for (target in legacyTargets) {
+            try {
+                if (target != null && target.exists()) {
+                    target.deleteRecursively()
+                }
+            } catch (_: Exception) {}
         }
     }
 

@@ -5,7 +5,6 @@ import '../core/notifications/technical_alert_service.dart';
 import '../core/sync/central_server_client.dart';
 import '../providers/portfolio_providers.dart';
 import 'angel_one_settings_screen.dart';
-import 'google_backup_screen.dart';
 
 class CloudAccountScreen extends ConsumerStatefulWidget {
   const CloudAccountScreen({super.key});
@@ -237,30 +236,15 @@ class _CloudAccountScreenState extends ConsumerState<CloudAccountScreen> {
           _buildCloudCapabilitiesCard(),
           const SizedBox(height: 14),
           Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.tune_rounded, color: Color(0xFF4F46E5)),
-                  title: const Text('Angel One SmartAPI & Server Settings', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
-                  subtitle: const Text('Configure Railway URL, notifications & SmartAPI', style: TextStyle(fontSize: 11.5)),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const AngelOneSettingsScreen()),
-                  ),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.folder_copy_outlined, color: Color(0xFF0D9488)),
-                  title: const Text('Local File Backup & JSON Export', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
-                  subtitle: const Text('Optional offline JSON export & restore from Downloads', style: TextStyle(fontSize: 11.5)),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const GoogleBackupScreen()),
-                  ),
-                ),
-              ],
+            child: ListTile(
+              leading: const Icon(Icons.tune_rounded, color: Color(0xFF4F46E5)),
+              title: const Text('Angel One SmartAPI & Server Settings', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+              subtitle: const Text('Configure Railway URL, notifications & SmartAPI', style: TextStyle(fontSize: 11.5)),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const AngelOneSettingsScreen()),
+              ),
             ),
           ),
         ],
