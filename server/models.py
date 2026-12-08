@@ -18,6 +18,7 @@ class AngelConfigPayload(BaseModel):
 
 class SyncDeviceRequest(BaseModel):
     device_id: str
+    install_id: Optional[str] = None
     fcm_token: Optional[str] = None
     bg_monitor_enabled: bool = True
     market_hours_only: bool = True
@@ -32,26 +33,38 @@ class SyncDeviceRequest(BaseModel):
 class RegisterFcmTokenRequest(BaseModel):
     device_id: str
     fcm_token: str
+    install_id: Optional[str] = None
+    device_label: Optional[str] = None
 
 
 class RemoveFcmTokenRequest(BaseModel):
     device_id: str
     fcm_token: str = ""
+    install_id: Optional[str] = None
 
 
 class AuthSignupRequest(BaseModel):
     email: str
     password: str
     display_name: str = ""
+    install_id: Optional[str] = None
+    device_label: Optional[str] = None
 
 
 class AuthLoginRequest(BaseModel):
     email: str
     password: str
+    install_id: Optional[str] = None
+    device_label: Optional[str] = None
 
 
 class AuthRefreshRequest(BaseModel):
     refresh_token: str
+    install_id: Optional[str] = None
+
+
+class RemoveSessionRequest(BaseModel):
+    install_id: str
 
 
 class QuoteOut(BaseModel):

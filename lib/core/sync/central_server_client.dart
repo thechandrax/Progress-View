@@ -102,6 +102,7 @@ class CentralServerClient {
   static const String _kDeviceIdKey = 'progress_plus_central_device_id_v1';
   static const String _kFcmTokenKey = 'progress_plus_fcm_token_v1';
   static const String _kAuthSessionKey = 'progress_plus_supabase_auth_session_v1';
+  static const String _kLastCloudUpdatedKey = 'progress_plus_last_cloud_updated_at_v1';
 
   static const MethodChannel _systemChannel =
       MethodChannel('com.example.stock_tracker/system_notifications');
@@ -118,6 +119,7 @@ class CentralServerClient {
   String _serverUrl = '';
   String _deviceId = '';
   String _fcmToken = '';
+  String _lastCloudUpdatedAt = '';
   CloudAuthSession? _authSession;
   WebSocket? _ws;
   Timer? _wsReconnectTimer;
@@ -125,6 +127,10 @@ class CentralServerClient {
       StreamController<Map<String, dynamic>>.broadcast();
   final StreamController<Map<String, Quote>> _liveQuotesStream =
       StreamController<Map<String, Quote>>.broadcast();
+  final StreamController<Map<String, dynamic>> _syncEventStream =
+      StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<String> _sessionRemovedStream =
+      StreamController<String>.broadcast();
   final Map<String, Quote> latestWsQuotes = {};
 
   bool get isEnabled => _enabled && _serverUrl.isNotEmpty;
@@ -132,6 +138,7 @@ class CentralServerClient {
   String get deviceId => syncOwnerId;
   String get rawDeviceId => _deviceId;
   String get fcmToken => _fcmToken;
+  String get lastCloudUpdatedAt => _lastCloudUpdatedAt;
   bool get isLoggedIn =>
       _authSession != null &&
       _authSession!.userId.isNotEmpty &&
@@ -141,6 +148,38 @@ class CentralServerClient {
   bool get isWsConnected => _ws != null;
   Stream<Map<String, dynamic>> get triggeredAlertsStream => _triggeredStream.stream;
   Stream<Map<String, Quote>> get liveQuotesStream => _liveQuotesStream.stream;
+  Stream<Map<String, dynamic>> get syncEventStream => _syncEventStream.stream;
+  Stream<String> get sessionRemovedStream => _sessionRemovedStream.stream;
+
+  String get deviceLabel {
+    if (Platform.isAndroid) return 'Android Phone';
+    if (Platform.isIOS) return 'iPhone / iPad';
+    return '${Platform.operatingSystem} Device';
+  }
+
+  Future<void> setLastCloudUpdatedAt(String? iso) async {
+    final trimmed = (iso ?? '').trim();
+    _lastCloudUpdatedAt = trimmed;
+    final prefs = await SharedPreferences.getInstance();
+    if (trimmed.isEmpty) {
+      await prefs.remove(_kLastCloudUpdatedKey);
+    } else {
+      await prefs.setString(_kLastCloudUpdatedKey, trimmed);
+    }
+  }
+
+  static bool isRemoteTimestampNewer(String? remoteIso, String? localIso) {
+    final rStr = (remoteIso ?? '').trim();
+    if (rStr.isEmpty) return false;
+    final lStr = (localIso ?? '').trim();
+    if (lStr.isEmpty) return true;
+    final rDt = DateTime.tryParse(rStr)?.toUtc();
+    final lDt = DateTime.tryParse(lStr)?.toUtc();
+    if (rDt != null && lDt != null) {
+      return rDt.isAfter(lDt);
+    }
+    return rStr != lStr;
+  }
 
   Future<void> ensureLoaded() async {
     if (_loaded) return;
@@ -149,6 +188,7 @@ class CentralServerClient {
     final savedUrl = _normalizeUrl(prefs.getString(_kUrlKey) ?? '');
     _serverUrl = savedUrl.isNotEmpty ? savedUrl : defaultServerUrl;
     _fcmToken = prefs.getString(_kFcmTokenKey) ?? '';
+    _lastCloudUpdatedAt = prefs.getString(_kLastCloudUpdatedKey) ?? '';
     final rawAuth = prefs.getString(_kAuthSessionKey);
     if (rawAuth != null && rawAuth.isNotEmpty) {
       try {
@@ -286,6 +326,8 @@ class CentralServerClient {
           'email': email.trim(),
           'password': password,
           'display_name': displayName.trim(),
+          'install_id': _deviceId,
+          'device_label': deviceLabel,
         },
       );
       final sess = _parseAuthResponse(res.data);
@@ -320,6 +362,8 @@ class CentralServerClient {
         data: {
           'email': email.trim(),
           'password': password,
+          'install_id': _deviceId,
+          'device_label': deviceLabel,
         },
       );
       final sess = _parseAuthResponse(res.data);
@@ -347,12 +391,20 @@ class CentralServerClient {
     try {
       final res = await _dio.post(
         '$_serverUrl/api/v1/auth/refresh',
-        data: {'refresh_token': _authSession!.refreshToken},
+        data: {
+          'refresh_token': _authSession!.refreshToken,
+          'install_id': _deviceId,
+        },
       );
       final sess = _parseAuthResponse(res.data);
       if (sess != null) {
         await _saveAuthSession(sess);
         return true;
+      }
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 403) {
+        await _saveAuthSession(null);
+        _sessionRemovedStream.add(_extractDioError(e, 'Maximum 2 phones limit reached.'));
       }
     } catch (_) {}
     return false;
@@ -362,20 +414,72 @@ class CentralServerClient {
     await ensureLoaded();
     final oldOwner = syncOwnerId;
     final oldOpts = _authOptions();
-    if (isLoggedIn && _serverUrl.isNotEmpty && _fcmToken.isNotEmpty) {
+    if (isLoggedIn && _serverUrl.isNotEmpty) {
       try {
         await _dio.post(
           '$_serverUrl/api/v1/auth/logout',
-          data: {'device_id': oldOwner, 'fcm_token': _fcmToken},
+          data: {
+            'device_id': oldOwner,
+            'install_id': _deviceId,
+            'fcm_token': _fcmToken,
+          },
           options: oldOpts,
         );
       } catch (_) {}
     }
     await _saveAuthSession(null);
+    await setLastCloudUpdatedAt(null);
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       await disconnectAlertStream();
       if (isEnabled) unawaited(connectAlertStream());
     }
+  }
+
+  Future<List<Map<String, dynamic>>> fetchActiveSessions() async {
+    await ensureLoaded();
+    if (!isEnabled || !isLoggedIn) return [];
+    try {
+      final res = await _dio.get(
+        '$_serverUrl/api/v1/auth/sessions',
+        options: _authOptions(),
+      );
+      if (res.statusCode == 200 && res.data is Map) {
+        final raw = (res.data as Map)['active_sessions'];
+        if (raw is List) {
+          return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        }
+      }
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && await refreshAuthIfNeeded()) {
+        return fetchActiveSessions();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<bool> removeActiveSession(String installId) async {
+    await ensureLoaded();
+    if (!isEnabled || !isLoggedIn) return false;
+    try {
+      final res = await _dio.post(
+        '$_serverUrl/api/v1/auth/sessions/remove',
+        data: {'install_id': installId},
+        options: _authOptions(),
+      );
+      return res.statusCode == 200;
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && await refreshAuthIfNeeded()) {
+        try {
+          final retry = await _dio.post(
+            '$_serverUrl/api/v1/auth/sessions/remove',
+            data: {'install_id': installId},
+            options: _authOptions(),
+          );
+          return retry.statusCode == 200;
+        } catch (_) {}
+      }
+    } catch (_) {}
+    return false;
   }
 
   Future<bool> _pushFcmTokenOnly() async {
@@ -383,7 +487,12 @@ class CentralServerClient {
     try {
       final res = await _dio.post(
         '$_serverUrl/api/v1/fcm-token',
-        data: {'device_id': syncOwnerId, 'fcm_token': _fcmToken},
+        data: {
+          'device_id': syncOwnerId,
+          'fcm_token': _fcmToken,
+          'install_id': _deviceId,
+          'device_label': deviceLabel,
+        },
         options: _authOptions(),
       );
       return res.statusCode == 200;
@@ -392,7 +501,12 @@ class CentralServerClient {
         try {
           final retry = await _dio.post(
             '$_serverUrl/api/v1/fcm-token',
-            data: {'device_id': syncOwnerId, 'fcm_token': _fcmToken},
+            data: {
+              'device_id': syncOwnerId,
+              'fcm_token': _fcmToken,
+              'install_id': _deviceId,
+              'device_label': deviceLabel,
+            },
             options: _authOptions(),
           );
           return retry.statusCode == 200;
@@ -577,6 +691,7 @@ class CentralServerClient {
         '$_serverUrl/api/v1/sync',
         data: {
           'device_id': syncOwnerId,
+          'install_id': _deviceId,
           if (_fcmToken.isNotEmpty) 'fcm_token': _fcmToken,
           'bg_monitor_enabled': bgMonitorEnabled,
           'market_hours_only': marketHoursOnly,
@@ -596,12 +711,26 @@ class CentralServerClient {
         },
         options: _authOptions(),
       );
-      return res.statusCode == 200;
+      if (res.statusCode == 200) {
+        if (res.data is Map) {
+          final ts = (res.data as Map)['updated_at']?.toString();
+          if (ts != null && ts.isNotEmpty) {
+            await setLastCloudUpdatedAt(ts);
+          }
+        }
+        return true;
+      }
+      return false;
     }
 
     try {
       return await sendOnce();
     } on DioException catch (e) {
+      if (e.response?.statusCode == 403 && isLoggedIn) {
+        await _saveAuthSession(null);
+        _sessionRemovedStream.add(_extractDioError(e, 'Maximum 2 phones limit reached.'));
+        return false;
+      }
       if (e.response?.statusCode == 401 && await refreshAuthIfNeeded()) {
         try {
           return await sendOnce();
@@ -675,17 +804,36 @@ class CentralServerClient {
     try {
       final res = await _dio.delete(
         '$_serverUrl/api/v1/history/$syncOwnerId',
+        queryParameters: {'install_id': _deviceId},
         options: _authOptions(),
       );
-      return res.statusCode == 200;
+      if (res.statusCode == 200) {
+        if (res.data is Map) {
+          final ts = (res.data as Map)['updated_at']?.toString();
+          if (ts != null && ts.isNotEmpty) {
+            await setLastCloudUpdatedAt(ts);
+          }
+        }
+        return true;
+      }
+      return false;
     } on DioException catch (e) {
       if (e.response?.statusCode == 401 && await refreshAuthIfNeeded()) {
         try {
           final retry = await _dio.delete(
             '$_serverUrl/api/v1/history/$syncOwnerId',
+            queryParameters: {'install_id': _deviceId},
             options: _authOptions(),
           );
-          return retry.statusCode == 200;
+          if (retry.statusCode == 200) {
+            if (retry.data is Map) {
+              final ts = (retry.data as Map)['updated_at']?.toString();
+              if (ts != null && ts.isNotEmpty) {
+                await setLastCloudUpdatedAt(ts);
+              }
+            }
+            return true;
+          }
         } catch (_) {}
       }
     } catch (_) {}
@@ -722,7 +870,9 @@ class CentralServerClient {
       final tokenParam = isLoggedIn
           ? '&token=${Uri.encodeComponent(_authSession!.accessToken)}'
           : '';
-      final uri = Uri.parse('$wsBase/ws/stream?device_id=${Uri.encodeComponent(syncOwnerId)}$tokenParam');
+      final uri = Uri.parse(
+        '$wsBase/ws/stream?device_id=${Uri.encodeComponent(syncOwnerId)}&install_id=${Uri.encodeComponent(_deviceId)}$tokenParam',
+      );
       final ws = await WebSocket.connect(uri.toString());
       _ws = ws;
       ws.listen(
@@ -758,6 +908,18 @@ class CentralServerClient {
                 exchange: data['exchange']?.toString() ?? 'NSE',
                 timeframe: data['timeframe']?.toString() ?? 'm1',
               );
+            } else if (msg is Map &&
+                (msg['type'] == 'sync_updated' || msg['type'] == 'history_cleared')) {
+              final src = msg['source_install_id']?.toString() ?? '';
+              if (src.isEmpty || src != _deviceId) {
+                _syncEventStream.add(Map<String, dynamic>.from(msg));
+              }
+            } else if (msg is Map && msg['type'] == 'session_removed') {
+              final target = msg['target_install_id']?.toString() ?? '';
+              if (target.isEmpty || target == _deviceId) {
+                unawaited(_saveAuthSession(null));
+                _sessionRemovedStream.add('This phone was signed out from the cloud account.');
+              }
             }
           } catch (_) {}
         },

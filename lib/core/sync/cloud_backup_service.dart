@@ -311,11 +311,13 @@ class CloudBackupService {
       }
 
       await TechnicalAlertService.instance.applyPulledCloudState(data);
+      await CentralServerClient.instance.setLastCloudUpdatedAt(data['updated_at']?.toString());
       final snap = data['backup_snapshot'];
       if (snap is Map) {
         return await restoreFromData(
           Map<String, dynamic>.from(snap),
           source: 'Supabase Cloud',
+          pushToCloud: false,
         );
       }
       return const RestoreResult(
@@ -342,10 +344,12 @@ class CloudBackupService {
       final hasGroups = (data['groups'] as List?)?.isNotEmpty ?? false;
       if (hasSnap || hasAlerts || hasGroups) {
         await TechnicalAlertService.instance.applyPulledCloudState(data);
+        await CentralServerClient.instance.setLastCloudUpdatedAt(data['updated_at']?.toString());
         if (hasSnap) {
           final res = await restoreFromData(
             Map<String, dynamic>.from(snap),
             source: 'Supabase Cloud',
+            pushToCloud: false,
           );
           if (res.success) {
             return (restored: true, uploaded: false, message: res.message);
@@ -436,6 +440,49 @@ class CloudBackupService {
     r'^(progress_plus|Progress Plus_progress_plus)\s*\(\d+\)\.json$',
     caseSensitive: false,
   );
+  bool _isPulling = false;
+
+  /// Pulls newer cloud state (alerts, groups, settings, portfolio, demo/algo trading) from the server without bouncing writes back.
+  Future<bool> pullAndApplyIfNewer({bool force = false}) async {
+    await CentralServerClient.instance.ensureLoaded();
+    if (!CentralServerClient.instance.isEnabled ||
+        !CentralServerClient.instance.isLoggedIn ||
+        _isPulling) {
+      return false;
+    }
+    _isPulling = true;
+    try {
+      final data = await CentralServerClient.instance.pullState();
+      if (data == null) return false;
+      final remoteUpdated = data['updated_at']?.toString();
+      final localUpdated = CentralServerClient.instance.lastCloudUpdatedAt;
+      if (!force && !CentralServerClient.isRemoteTimestampNewer(remoteUpdated, localUpdated)) {
+        return false;
+      }
+
+      LocalStorageSync.suppressSyncCallback = true;
+      try {
+        final snap = data['backup_snapshot'];
+        if (snap is Map) {
+          await restoreFromData(
+            Map<String, dynamic>.from(snap),
+            source: 'Cloud Auto-Sync',
+            pushToCloud: false,
+          );
+        }
+        await TechnicalAlertService.instance.applyPulledCloudState(data);
+        await TechnicalAlertService.instance.syncToNative(pushToCloud: false);
+        await CentralServerClient.instance.setLastCloudUpdatedAt(remoteUpdated);
+      } finally {
+        LocalStorageSync.suppressSyncCallback = false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _isPulling = false;
+    }
+  }
 
   /// Removes numbered duplicate backup files like `progress_plus (1).json` so one canonical file is updated in place.
   static Future<void> cleanupDuplicateBackupsInDir(Directory dir) async {
@@ -480,7 +527,11 @@ class CloudBackupService {
   }
 
   // 7. Complete restore from parsed map
-  Future<RestoreResult> restoreFromData(Map<String, dynamic> data, {String source = 'Local Backup'}) async {
+  Future<RestoreResult> restoreFromData(
+    Map<String, dynamic> data, {
+    String source = 'Local Backup',
+    bool pushToCloud = true,
+  }) async {
     LocalStorageSync.suppressSyncCallback = true;
     try {
       // 1. Restore Database tables (accounts, instruments, transactions, tax_lots, quotes_cache)
@@ -600,7 +651,7 @@ class CloudBackupService {
           'progress_plus_technical_alerts_v1',
           jsonEncode(data['technical_alerts']),
         );
-        await TechnicalAlertService.instance.syncToNative();
+        await TechnicalAlertService.instance.syncToNative(pushToCloud: pushToCloud);
       }
       if (data.containsKey('technical_alert_history') && data['technical_alert_history'] is List) {
         await prefs.setString(

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/demo_trade.dart';
 import '../../models/technical_alert.dart';
 import '../formatters/inr_formatter.dart';
+import '../sync/local_storage_sync.dart';
 import 'virtual_portfolio_ledger.dart';
 
 /// Completely separate Fully-Auto Algo Trading Service.
@@ -155,6 +156,7 @@ class AlgoTradingService extends ChangeNotifier {
           : _processedAlertLogIds;
       await prefs.setString(_kProcessedLogIdsKey, jsonEncode(procList));
       await _ledger.persistToPrefs(prefs);
+      LocalStorageSync.notifyDataChanged();
     } catch (e) {
       debugPrint('Error persisting algo trading state: $e');
     }

@@ -1556,6 +1556,24 @@ void main() {
     expect(find.text('Full Name'), findsOneWidget);
     expect(find.text('Create Account & Save to Cloud'), findsOneWidget);
     expect(find.text('What Saves Automatically in Supabase Cloud'), findsOneWidget);
+    expect(find.text('Multi-Phone Live Sync & Alerts (Max 2 Phones per ID)'), findsOneWidget);
+
+    // Verify timestamp comparison & tracking used by 2-phone live sync
+    expect(CentralServerClient.isRemoteTimestampNewer('2026-12-08T10:00:05Z', ''), isTrue);
+    expect(
+      CentralServerClient.isRemoteTimestampNewer('2026-12-08T10:00:05Z', '2026-12-08T10:00:01Z'),
+      isTrue,
+    );
+    expect(
+      CentralServerClient.isRemoteTimestampNewer('2026-12-08T10:00:05Z', '2026-12-08T10:00:05Z'),
+      isFalse,
+    );
+    expect(
+      CentralServerClient.isRemoteTimestampNewer('2026-12-08T10:00:01Z', '2026-12-08T10:00:05Z'),
+      isFalse,
+    );
+    await CentralServerClient.instance.setLastCloudUpdatedAt('2026-12-08T10:00:05Z');
+    expect(CentralServerClient.instance.lastCloudUpdatedAt, '2026-12-08T10:00:05Z');
   });
 
   testWidgets('Algo Trading is isolated from Demo Trading, supports Target/SL auto-sell & two top slide buttons', (WidgetTester tester) async {

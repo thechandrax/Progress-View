@@ -20,10 +20,11 @@ from .models import (
     AuthSignupRequest,
     RegisterFcmTokenRequest,
     RemoveFcmTokenRequest,
+    RemoveSessionRequest,
     SyncDeviceRequest,
 )
 from .push_fcm import FcmPushSender
-from .storage import ServerStorage
+from .storage import MAX_SESSIONS_PER_ACCOUNT, ServerStorage
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
 
@@ -33,6 +34,7 @@ class WsConnectionManager:
 
     def __init__(self) -> None:
         self.clients: dict[WebSocket, Optional[str]] = {}
+        self.install_ids: dict[WebSocket, str] = {}
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self._dirty_quotes: dict[str, dict[str, Any]] = {}
         self._flush_task: Optional[asyncio.Task[None]] = None
@@ -50,12 +52,19 @@ class WsConnectionManager:
                 pass
             self._flush_task = None
 
-    async def connect(self, ws: WebSocket, device_id: Optional[str]) -> None:
+    async def connect(
+        self,
+        ws: WebSocket,
+        device_id: Optional[str],
+        install_id: Optional[str] = None,
+    ) -> None:
         await ws.accept()
         self.clients[ws] = device_id
+        self.install_ids[ws] = (install_id or "").strip()
 
     def disconnect(self, ws: WebSocket) -> None:
         self.clients.pop(ws, None)
+        self.install_ids.pop(ws, None)
 
     def queue_tick(self, symbol: str, quote_dict: dict[str, Any]) -> None:
         if self.clients:
@@ -87,6 +96,36 @@ class WsConnectionManager:
                     await ws.send_json(payload)
                 except Exception:
                     dead.append(ws)
+        for ws in dead:
+            self.disconnect(ws)
+
+    async def broadcast_sync_event(
+        self,
+        device_id: str,
+        event_type: str,
+        updated_at: str,
+        *,
+        source_install_id: str = "",
+        extra: Optional[dict[str, Any]] = None,
+    ) -> None:
+        dead: list[WebSocket] = []
+        payload: dict[str, Any] = {
+            "type": event_type,
+            "updated_at": updated_at,
+            "source_install_id": source_install_id,
+            **(extra or {}),
+        }
+        src = source_install_id.strip()
+        for ws, dev in list(self.clients.items()):
+            if dev != device_id:
+                continue
+            sock_inst = self.install_ids.get(ws, "")
+            if src and sock_inst and sock_inst == src:
+                continue
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.append(ws)
         for ws in dead:
             self.disconnect(ws)
 
@@ -199,28 +238,84 @@ def create_app(
             raise HTTPException(status_code=403, detail="Access denied for another user's cloud data.")
         return user
 
+    async def _enforce_session_slot(
+        owner_id: str,
+        install_id: Optional[str],
+        *,
+        label: str = "",
+        fcm_token: str = "",
+    ) -> list[dict[str, Any]]:
+        clean_inst = (install_id or "").strip()
+        if not clean_inst or not owner_id.strip().startswith("user_"):
+            return await storage.get_user_sessions(owner_id)
+        allowed, sessions = await storage.register_user_session(
+            owner_id,
+            clean_inst,
+            label=label,
+            fcm_token=fcm_token,
+            create_if_missing=True,
+        )
+        if not allowed:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"Device limit reached: Maximum {MAX_SESSIONS_PER_ACCOUNT} phones can be logged in "
+                    "to this account at the same time. Please sign out on one phone first."
+                ),
+            )
+        return sessions
+
     @app.post("/api/v1/auth/signup")
     async def auth_signup(req: AuthSignupRequest) -> dict[str, Any]:
         try:
-            return await auth_client.sign_up(
+            auth_res = await auth_client.sign_up(
                 email=req.email,
                 password=req.password,
                 display_name=req.display_name,
             )
+            owner_id = f"user_{auth_res['user']['id']}"
+            sessions = await _enforce_session_slot(
+                owner_id,
+                req.install_id,
+                label=req.device_label or "",
+            )
+            return {
+                **auth_res,
+                "active_sessions": sessions,
+                "max_devices": MAX_SESSIONS_PER_ACCOUNT,
+            }
         except AuthError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
     @app.post("/api/v1/auth/login")
     async def auth_login(req: AuthLoginRequest) -> dict[str, Any]:
         try:
-            return await auth_client.sign_in(email=req.email, password=req.password)
+            auth_res = await auth_client.sign_in(email=req.email, password=req.password)
+            owner_id = f"user_{auth_res['user']['id']}"
+            sessions = await _enforce_session_slot(
+                owner_id,
+                req.install_id,
+                label=req.device_label or "",
+            )
+            return {
+                **auth_res,
+                "active_sessions": sessions,
+                "max_devices": MAX_SESSIONS_PER_ACCOUNT,
+            }
         except AuthError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
     @app.post("/api/v1/auth/refresh")
     async def auth_refresh(req: AuthRefreshRequest) -> dict[str, Any]:
         try:
-            return await auth_client.refresh_session(req.refresh_token)
+            auth_res = await auth_client.refresh_session(req.refresh_token)
+            owner_id = f"user_{auth_res['user']['id']}"
+            sessions = await _enforce_session_slot(owner_id, req.install_id)
+            return {
+                **auth_res,
+                "active_sessions": sessions,
+                "max_devices": MAX_SESSIONS_PER_ACCOUNT,
+            }
         except AuthError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
@@ -233,14 +328,59 @@ def create_app(
             raise HTTPException(status_code=401, detail="Invalid or expired session.")
         return {"user": user}
 
+    @app.get("/api/v1/auth/sessions")
+    async def auth_sessions(authorization: Optional[str] = Header(default=None)) -> dict[str, Any]:
+        if not authorization:
+            raise HTTPException(status_code=401, detail="Missing Authorization token.")
+        user = await auth_client.verify_token(authorization)
+        if not user:
+            raise HTTPException(status_code=401, detail="Invalid or expired session.")
+        owner_id = f"user_{user['id']}"
+        sessions = await storage.get_user_sessions(owner_id)
+        return {
+            "device_id": owner_id,
+            "active_sessions": sessions,
+            "max_devices": MAX_SESSIONS_PER_ACCOUNT,
+        }
+
+    @app.post("/api/v1/auth/sessions/remove")
+    async def auth_remove_session(
+        req: RemoveSessionRequest,
+        authorization: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        if not authorization:
+            raise HTTPException(status_code=401, detail="Missing Authorization token.")
+        user = await auth_client.verify_token(authorization)
+        if not user:
+            raise HTTPException(status_code=401, detail="Invalid or expired session.")
+        owner_id = f"user_{user['id']}"
+        kept = await storage.remove_user_session(owner_id, install_id=req.install_id)
+        await ws_manager.broadcast_sync_event(
+            owner_id,
+            "session_removed",
+            "",
+            extra={"target_install_id": req.install_id.strip()},
+        )
+        return {
+            "ok": True,
+            "active_sessions": kept,
+            "max_devices": MAX_SESSIONS_PER_ACCOUNT,
+        }
+
     @app.post("/api/v1/auth/logout")
     async def auth_logout(
         req: RemoveFcmTokenRequest,
         authorization: Optional[str] = Header(default=None),
+        x_install_id: Optional[str] = Header(default=None),
     ) -> dict[str, Any]:
         await _require_owner(req.device_id, authorization)
-        if req.fcm_token.strip():
-            await storage.clear_fcm_token(req.device_id, dead_token=req.fcm_token.strip())
+        inst_id = (req.install_id or x_install_id or "").strip()
+        if inst_id or req.fcm_token.strip():
+            await storage.remove_user_session(
+                req.device_id,
+                install_id=inst_id,
+                fcm_token=req.fcm_token.strip(),
+            )
         return {"ok": True}
 
     @app.get("/health")
@@ -308,14 +448,29 @@ def create_app(
     async def register_fcm_token(
         req: RegisterFcmTokenRequest,
         authorization: Optional[str] = Header(default=None),
+        x_install_id: Optional[str] = Header(default=None),
     ) -> dict[str, Any]:
         await _require_owner(req.device_id, authorization)
-        record = await storage.update_fcm_token(req.device_id, req.fcm_token)
+        inst_id = (req.install_id or x_install_id or "").strip()
+        if inst_id:
+            await _enforce_session_slot(
+                req.device_id,
+                inst_id,
+                label=req.device_label or "",
+                fcm_token=req.fcm_token,
+            )
+        record = await storage.update_fcm_token(
+            req.device_id,
+            req.fcm_token,
+            install_id=inst_id,
+            device_label=req.device_label or "",
+        )
         return {
             "ok": True,
             "device_id": record["device_id"],
             "has_fcm_token": bool(record.get("fcm_token")),
             "devices_linked": len(record.get("fcm_tokens") or ([record["fcm_token"]] if record.get("fcm_token") else [])),
+            "active_sessions": list(record.get("active_sessions") or []),
             "updated_at": record["updated_at"],
         }
 
@@ -323,9 +478,19 @@ def create_app(
     async def sync_device(
         req: SyncDeviceRequest,
         authorization: Optional[str] = Header(default=None),
+        x_install_id: Optional[str] = Header(default=None),
     ) -> dict[str, Any]:
         await _require_owner(req.device_id, authorization)
+        inst_id = (req.install_id or x_install_id or "").strip()
+        if inst_id:
+            await _enforce_session_slot(
+                req.device_id,
+                inst_id,
+                fcm_token=req.fcm_token or "",
+            )
         payload = req.model_dump()
+        if inst_id:
+            payload["install_id"] = inst_id
         if req.angel_config and req.angel_config.is_enabled and not hub.india.has_credentials:
             # Optional dynamic session bootstrap when testing from local client
             hub.india.update_credentials(
@@ -353,11 +518,18 @@ def create_app(
         hub.register_subscriptions(crypto_symbols=crypto_syms, nse_tokens=nse_tokens)
 
         record = await storage.upsert_device_sync(payload)
+        await ws_manager.broadcast_sync_event(
+            record["device_id"],
+            "sync_updated",
+            record["updated_at"],
+            source_install_id=inst_id,
+        )
         return {
             "ok": True,
             "device_id": record["device_id"],
             "alerts_count": len(record["alerts"]),
             "groups_count": len(record["groups"]),
+            "active_sessions": list(record.get("active_sessions") or []),
             "updated_at": record["updated_at"],
             "storage": "supabase+local" if settings.has_supabase else "local_json",
         }
@@ -381,6 +553,7 @@ def create_app(
             "alerts": dev.get("alerts") or [],
             "groups": dev.get("groups") or [],
             "history": hist,
+            "history_cleared_at": dev.get("history_cleared_at"),
             "backup_snapshot": dev.get("backup_snapshot"),
             "updated_at": dev.get("updated_at"),
         }
@@ -398,11 +571,20 @@ def create_app(
     @app.delete("/api/v1/history/{device_id}")
     async def clear_history(
         device_id: str,
+        install_id: Optional[str] = Query(default=None),
         authorization: Optional[str] = Header(default=None),
+        x_install_id: Optional[str] = Header(default=None),
     ) -> dict[str, Any]:
         await _require_owner(device_id, authorization)
-        await storage.clear_history(device_id)
-        return {"ok": True, "device_id": device_id}
+        src_inst = (install_id or x_install_id or "").strip()
+        new_ts = await storage.clear_history(device_id)
+        await ws_manager.broadcast_sync_event(
+            device_id,
+            "history_cleared",
+            new_ts,
+            source_install_id=src_inst,
+        )
+        return {"ok": True, "device_id": device_id, "updated_at": new_ts}
 
     @app.post("/api/v1/alerts/check-now")
     async def check_alerts_now(
@@ -484,13 +666,19 @@ def create_app(
         ws: WebSocket,
         device_id: Optional[str] = Query(default=None),
         token: Optional[str] = Query(default=None),
+        install_id: Optional[str] = Query(default=None),
     ) -> None:
         if device_id and device_id.strip().startswith("user_"):
             user = await auth_client.verify_token(token or "")
             if not user or f"user_{user['id']}" != device_id.strip():
                 await ws.close(code=4401)
                 return
-        await ws_manager.connect(ws, device_id)
+            if install_id and install_id.strip():
+                allowed, _ = await storage.check_user_session(device_id.strip(), install_id.strip())
+                if not allowed:
+                    await ws.close(code=4403)
+                    return
+        await ws_manager.connect(ws, device_id, install_id=install_id)
         try:
             await ws.send_json({"type": "connected", "feeds": hub.status_summary()})
             snap = hub.all_cached_quote_dicts()

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/demo_trade.dart';
+import '../sync/local_storage_sync.dart';
 import 'virtual_portfolio_ledger.dart';
 
 export 'virtual_portfolio_ledger.dart' show DemoTradingSummary;
@@ -81,6 +82,7 @@ class DemoTradingService extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await _ledger.persistToPrefs(prefs);
+      LocalStorageSync.notifyDataChanged();
     } catch (e) {
       debugPrint('Error persisting demo trading state: $e');
     }

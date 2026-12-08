@@ -197,6 +197,8 @@ class _CloudAccountScreenState extends ConsumerState<CloudAccountScreen> {
           ] else ...[
             _buildLoggedInProfileCard(authUser, lastSync),
             const SizedBox(height: 14),
+            _buildConnectedPhonesCard(),
+            const SizedBox(height: 14),
             _buildVaultCountsCard(),
             const SizedBox(height: 14),
             _buildSyncActionsCard(),
@@ -467,6 +469,90 @@ class _CloudAccountScreenState extends ConsumerState<CloudAccountScreen> {
     );
   }
 
+  Widget _buildConnectedPhonesCard() {
+    final thisId = CentralServerClient.instance.rawDeviceId;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: FutureBuilder<List<Map<String, dynamic>>>(
+          future: CentralServerClient.instance.fetchActiveSessions(),
+          builder: (context, snap) {
+            final sessions = snap.data ?? const <Map<String, dynamic>>[];
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.devices_rounded, size: 18, color: Color(0xFF0D9488)),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Connected Phones (Max 2)',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF0FDFA),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF99F6E4)),
+                      ),
+                      child: Text(
+                        '${sessions.length} / 2',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Both phones can add, edit, or delete alerts, groups & trades and sync automatically.',
+                  style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                ),
+                if (sessions.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  for (final s in sessions)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: [
+                          Icon(
+                            s['install_id'] == thisId ? Icons.smartphone_rounded : Icons.phone_android_rounded,
+                            size: 16,
+                            color: s['install_id'] == thisId ? const Color(0xFF0D9488) : const Color(0xFF475569),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${s['label'] ?? 'Phone'}${s['install_id'] == thisId ? ' (This Phone)' : ''}',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
+                            ),
+                          ),
+                          if (s['install_id'] != null && s['install_id'] != thisId)
+                            TextButton(
+                              onPressed: () async {
+                                final ok = await CentralServerClient.instance.removeActiveSession(s['install_id'].toString());
+                                if (ok && mounted) {
+                                  setState(() {
+                                    _statusMsg = 'Removed other phone session. A slot is now free.';
+                                  });
+                                }
+                              },
+                              child: const Text('Unlink', style: TextStyle(fontSize: 11.5, color: Color(0xFFDC2626))),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _buildVaultCountsCard() {
     return Card(
       child: Padding(
@@ -567,7 +653,7 @@ class _CloudAccountScreenState extends ConsumerState<CloudAccountScreen> {
       'Demo Trading Capital, Open Positions & Closed Trades',
       'Average Calculator Saved Positions & News Watchlist',
       'Stock Groups, Technical Alerts, Format & Alert History',
-      'Multi-Phone Push Alerts on every logged-in device',
+      'Multi-Phone Live Sync & Alerts (Max 2 Phones per ID)',
     ];
     return Card(
       child: Padding(

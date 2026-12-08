@@ -32,8 +32,11 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
   Timer? _techAlertTimer;
   Timer? _autoBackupTimer;
   Timer? _debounceSyncTimer;
+  Timer? _cloudPullTimer;
   StreamSubscription<Map<String, String>>? _fcmChartSub;
   StreamSubscription<Map<String, dynamic>>? _centralAlertSub;
+  StreamSubscription<Map<String, dynamic>>? _cloudSyncSub;
+  StreamSubscription<String>? _sessionRemovedSub;
   bool _isAutoRestoring = false;
 
   final List<Widget> _screens = const [
@@ -75,6 +78,44 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
             ref.invalidate(technicalAlertsProvider);
           }
         } catch (_) {}
+      });
+      _cloudSyncSub = CentralServerClient.instance.syncEventStream.listen((ev) async {
+        if (!mounted) return;
+        final type = ev['type']?.toString() ?? '';
+        if (type == 'history_cleared') {
+          await TechnicalAlertService.instance.clearHistory(syncRemote: false);
+          final ts = ev['updated_at']?.toString();
+          if (ts != null && ts.isNotEmpty) {
+            await CentralServerClient.instance.setLastCloudUpdatedAt(ts);
+          }
+          if (mounted) {
+            ref.invalidate(technicalAlertHistoryProvider);
+            ref.invalidate(technicalAlertsProvider);
+          }
+        } else if (type == 'sync_updated') {
+          final changed = await ref.read(cloudBackupServiceProvider).pullAndApplyIfNewer();
+          if (changed && mounted) {
+            _invalidateAllSyncedProviders();
+          }
+        }
+      });
+      _sessionRemovedSub = CentralServerClient.instance.sessionRemovedStream.listen((msg) {
+        if (!mounted) return;
+        _invalidateAllSyncedProviders();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            backgroundColor: const Color(0xFFDC2626),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      });
+      _cloudPullTimer = Timer.periodic(const Duration(seconds: 25), (_) async {
+        if (!mounted || !CentralServerClient.instance.isLoggedIn) return;
+        final changed = await ref.read(cloudBackupServiceProvider).pullAndApplyIfNewer();
+        if (changed && mounted) {
+          _invalidateAllSyncedProviders();
+        }
       });
       LocalStorageSync.onExternalSyncNeeded = _scheduleDebouncedExternalSync;
     }
@@ -206,10 +247,28 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     _techAlertTimer?.cancel();
     _autoBackupTimer?.cancel();
     _debounceSyncTimer?.cancel();
+    _cloudPullTimer?.cancel();
     _fcmChartSub?.cancel();
     _centralAlertSub?.cancel();
+    _cloudSyncSub?.cancel();
+    _sessionRemovedSub?.cancel();
     LocalStorageSync.onExternalSyncNeeded = null;
     super.dispose();
+  }
+
+  void _invalidateAllSyncedProviders() {
+    ref.invalidate(accountsProvider);
+    ref.invalidate(holdingsProvider);
+    ref.invalidate(portfolioSummaryProvider);
+    ref.invalidate(quotesProvider);
+    ref.invalidate(googleUserProvider);
+    ref.invalidate(lastSyncTimeProvider);
+    ref.invalidate(notificationConfigProvider);
+    ref.invalidate(technicalAlertsProvider);
+    ref.invalidate(stockGroupsProvider);
+    ref.invalidate(technicalAlertHistoryProvider);
+    ref.invalidate(alertDisplayConfigProvider);
+    ref.invalidate(cloudAuthUserProvider);
   }
 
   void _startTechnicalAlertMonitoring() {
@@ -235,16 +294,19 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
       final svc = ref.read(technicalAlertServiceProvider);
       final priceSvc = ref.read(priceServiceProvider);
       await svc.consumeNativeUpdates();
+      if (CentralServerClient.instance.isLoggedIn) {
+        await ref.read(cloudBackupServiceProvider).pullAndApplyIfNewer();
+      }
       final cloudHistory = await CentralServerClient.instance.fetchHistory();
       if (cloudHistory.isNotEmpty) {
         await svc.mergeCloudLogs(cloudHistory);
       }
-      await svc.syncToNative(angelOne: priceSvc.angelOne);
+      await svc.syncToNative(
+        angelOne: priceSvc.angelOne,
+        pushToCloud: !CentralServerClient.instance.isLoggedIn,
+      );
       if (mounted) {
-        ref.invalidate(technicalAlertsProvider);
-        ref.invalidate(technicalAlertHistoryProvider);
-        ref.invalidate(alertDisplayConfigProvider);
-        ref.invalidate(cloudAuthUserProvider);
+        _invalidateAllSyncedProviders();
       }
     } catch (_) {}
   }

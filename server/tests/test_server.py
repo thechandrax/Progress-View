@@ -608,3 +608,123 @@ def test_ws_stream_sends_initial_quote_ticks_snapshot(tmp_path: Path) -> None:
         snap = ws.receive_json()
         assert snap["type"] == "quote_ticks"
         assert snap["quotes"]["BTCUSDT"]["ltp"] == 48123.45
+
+
+class _FakeAuthClient:
+    async def sign_up(self, *, email: str, password: str, display_name: str = "") -> dict:
+        return {
+            "access_token": "tok_u1",
+            "refresh_token": "ref_u1",
+            "user": {"id": "u1", "email": email, "display_name": display_name or "Trader"},
+        }
+
+    async def sign_in(self, *, email: str, password: str) -> dict:
+        return {
+            "access_token": "tok_u1",
+            "refresh_token": "ref_u1",
+            "user": {"id": "u1", "email": email, "display_name": "Trader"},
+        }
+
+    async def refresh_session(self, refresh_token: str) -> dict:
+        return {
+            "access_token": "tok_u1_new",
+            "refresh_token": "ref_u1_new",
+            "user": {"id": "u1", "email": "trader@example.com", "display_name": "Trader"},
+        }
+
+    async def verify_token(self, authorization: str) -> dict | None:
+        if "tok_u1" in authorization:
+            return {"id": "u1", "email": "trader@example.com", "display_name": "Trader"}
+        return None
+
+
+def test_max_two_phones_limit_and_live_sync_broadcast(tmp_path: Path) -> None:
+    cfg = ServerSettings(
+        host="127.0.0.1",
+        port=8000,
+        alert_poll_seconds=60,
+        zero_fake_guard_default=False,
+        market_hours_only_default=False,
+        angel_api_key="",
+        angel_client_id="",
+        angel_password="",
+        angel_totp_secret="",
+        finnhub_api_key="",
+        supabase_url="",
+        supabase_service_key="",
+        firebase_service_account_json="",
+    )
+    storage = ServerStorage(cfg, store_path=tmp_path / "state_2dev.json")
+    app = create_app(
+        custom_settings=cfg,
+        custom_storage=storage,
+        custom_auth=_FakeAuthClient(),  # type: ignore[arg-type]
+        start_workers=False,
+    )
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer tok_u1"}
+
+    # Phone 1 & Phone 2 allowed
+    r1 = client.post(
+        "/api/v1/auth/login",
+        json={"email": "trader@example.com", "password": "secret", "install_id": "phone_1", "device_label": "OnePlus"},
+    )
+    assert r1.status_code == 200
+    assert len(r1.json()["active_sessions"]) == 1
+
+    r2 = client.post(
+        "/api/v1/auth/login",
+        json={"email": "trader@example.com", "password": "secret", "install_id": "phone_2", "device_label": "Pixel"},
+    )
+    assert r2.status_code == 200
+    assert len(r2.json()["active_sessions"]) == 2
+
+    # Phone 3 blocked (Max 2)
+    r3 = client.post(
+        "/api/v1/auth/login",
+        json={"email": "trader@example.com", "password": "secret", "install_id": "phone_3", "device_label": "Samsung"},
+    )
+    assert r3.status_code == 403
+    assert "Maximum 2 phones" in r3.json()["detail"]
+
+    # Phone 2 WS receives sync_updated & history_cleared when Phone 1 edits/deletes
+    with client.websocket_connect("/ws/stream?device_id=user_u1&token=tok_u1&install_id=phone_2") as ws2:
+        hello2 = ws2.receive_json()
+        assert hello2["type"] == "connected"
+
+        sync_res = client.post(
+            "/api/v1/sync",
+            headers=headers,
+            json={
+                "device_id": "user_u1",
+                "install_id": "phone_1",
+                "alerts": [{"id": "a1", "symbol": "RELIANCE"}],
+                "groups": [],
+            },
+        )
+        assert sync_res.status_code == 200
+        ev = ws2.receive_json()
+        assert ev["type"] == "sync_updated"
+        assert ev["source_install_id"] == "phone_1"
+
+        del_res = client.delete("/api/v1/history/user_u1?install_id=phone_1", headers=headers)
+        assert del_res.status_code == 200
+        ev_clear = ws2.receive_json()
+        assert ev_clear["type"] == "history_cleared"
+
+    # Phone 1 signs out -> frees 1 slot -> Phone 3 can now log in!
+    out1 = client.post(
+        "/api/v1/auth/logout",
+        headers=headers,
+        json={"device_id": "user_u1", "install_id": "phone_1", "fcm_token": ""},
+    )
+    assert out1.status_code == 200
+    sess_res = client.get("/api/v1/auth/sessions", headers=headers)
+    assert [s["install_id"] for s in sess_res.json()["active_sessions"]] == ["phone_2"]
+
+    r3_retry = client.post(
+        "/api/v1/auth/login",
+        json={"email": "trader@example.com", "password": "secret", "install_id": "phone_3", "device_label": "Samsung"},
+    )
+    assert r3_retry.status_code == 200
+    assert {s["install_id"] for s in r3_retry.json()["active_sessions"]} == {"phone_2", "phone_3"}

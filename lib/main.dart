@@ -15,7 +15,9 @@ Future<void> main() async {
   await CentralServerClient.instance.ensureLoaded();
   unawaited(
     FcmPushService.instance.initialize().then((_) {
-      return TechnicalAlertService.instance.syncToNative();
+      return TechnicalAlertService.instance.syncToNative(
+        pushToCloud: !CentralServerClient.instance.isLoggedIn,
+      );
     }),
   );
 

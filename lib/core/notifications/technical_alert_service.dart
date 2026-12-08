@@ -286,12 +286,14 @@ class TechnicalAlertService {
     );
   }
 
-  Future<void> clearHistory() async {
+  Future<void> clearHistory({bool syncRemote = true}) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kHistoryClearedAtKey, DateTime.now().toUtc().toIso8601String());
     await saveHistory([]);
     unreadTriggerCount.value = 0;
-    CentralServerClient.instance.clearHistoryOnServer().catchError((_) => false);
+    if (syncRemote) {
+      CentralServerClient.instance.clearHistoryOnServer().catchError((_) => false);
+    }
   }
 
   Future<bool> isBackgroundMonitorEnabled() async {
@@ -1641,6 +1643,7 @@ class TechnicalAlertService {
   Future<void> syncToNative({
     List<TechnicalAlertRule>? alerts,
     AngelOneService? angelOne,
+    bool pushToCloud = true,
   }) async {
     if (Platform.environment.containsKey('FLUTTER_TEST')) return;
     try {
@@ -1687,7 +1690,9 @@ class TechnicalAlertService {
         },
       });
 
-      await syncToCentralServer(alerts: enriched, angelOne: svc);
+      if (pushToCloud) {
+        await syncToCentralServer(alerts: enriched, angelOne: svc);
+      }
     } catch (_) {}
   }
 
@@ -1748,6 +1753,15 @@ class TechnicalAlertService {
           .map((e) => TechnicalAlertRule.fromMap(Map<String, dynamic>.from(e)))
           .toList();
       await prefs.setString(_kAlertsKey, jsonEncode(rules.map((a) => a.toMap()).toList()));
+    }
+    if (data['history_cleared_at'] != null) {
+      final remoteClearedAt = data['history_cleared_at'].toString();
+      final localClearedAt = prefs.getString(_kHistoryClearedAtKey);
+      if (CentralServerClient.isRemoteTimestampNewer(remoteClearedAt, localClearedAt)) {
+        await prefs.setString(_kHistoryClearedAtKey, remoteClearedAt);
+        await saveHistory([]);
+        unreadTriggerCount.value = 0;
+      }
     }
     if (data['history'] is List) {
       await mergeCloudLogs(
