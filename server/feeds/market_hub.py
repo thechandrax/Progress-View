@@ -138,6 +138,21 @@ class CentralMarketHub:
             limit=limit,
         )
 
+    def cached_quote_dict(self, symbol: str) -> Optional[dict]:
+        clean = symbol.replace(".NS", "").replace(".BO", "").replace(".US", "").strip().upper()
+        q = self.binance._quotes.get(clean) or self.india._ws_quotes.get(clean)
+        if q is not None:
+            return q.model_dump()
+        return None
+
+    def all_cached_quote_dicts(self) -> dict[str, dict]:
+        out: dict[str, dict] = {}
+        for k, q in list(self.binance._quotes.items()):
+            out[k] = q.model_dump()
+        for k, q in list(self.india._ws_quotes.items()):
+            out[k] = q.model_dump()
+        return out
+
     def status_summary(self) -> dict:
         return {
             "binance_ws_connected": self.binance.ws_connected,

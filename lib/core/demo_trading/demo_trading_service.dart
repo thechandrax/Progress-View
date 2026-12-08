@@ -32,6 +32,8 @@ class DemoTradingService extends ChangeNotifier {
 
   double get initialCapital => _ledger.initialCapital;
   double get availableCash => _ledger.availableCash;
+  double get usdInitialCapital => _ledger.initialUsdCapital;
+  double get availableUsdCash => _ledger.availableUsdCash;
   List<DemoTrade> get openPositions => List.unmodifiable(_ledger.openPositions);
   List<DemoTrade> get closedTrades => List.unmodifiable(_ledger.closedTrades);
   bool get averageSameStock => _ledger.averageSameStock;
@@ -48,6 +50,13 @@ class DemoTradingService extends ChangeNotifier {
   Future<void> setInitialCapital(double newCapital) async {
     await ensureLoaded();
     _ledger.setInitialCapitalSync(newCapital);
+    await _persistState();
+    notifyListeners();
+  }
+
+  Future<void> setInitialUsdCapital(double newUsdCapital) async {
+    await ensureLoaded();
+    _ledger.setInitialUsdCapitalSync(newUsdCapital);
     await _persistState();
     notifyListeners();
   }
@@ -93,7 +102,7 @@ class DemoTradingService extends ChangeNotifier {
     required DemoAssetClass assetClass,
     required DemoTradeType tradeType,
     required DemoProductType productType,
-    required int qty,
+    required num qty,
     required double price,
   }) {
     return _ledger.calculateRequiredMargin(
@@ -114,13 +123,14 @@ class DemoTradingService extends ChangeNotifier {
     DemoOptionType? optionType,
     double? strikePrice,
     String? expiry,
-    required int qty,
+    required num qty,
     required int lots,
     required int lotSize,
     required double entryPrice,
     double? targetPrice,
     double? stopLossPrice,
     bool? mergeSameSide,
+    String? currency,
     String? algoRuleId,
     String? algoNote,
   }) async {
@@ -141,6 +151,7 @@ class DemoTradingService extends ChangeNotifier {
       targetPrice: targetPrice,
       stopLossPrice: stopLossPrice,
       mergeSameSide: mergeSameSide,
+      currency: currency,
       algoRuleId: algoRuleId,
       algoNote: algoNote,
     );

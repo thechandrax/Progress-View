@@ -573,3 +573,38 @@ def test_ema_cross_filters_and_combo_rsi3_ema2():
         is_group=False,
     )
     assert res_up["matched"] is True
+
+
+def test_ws_stream_sends_initial_quote_ticks_snapshot(tmp_path: Path) -> None:
+    cfg = ServerSettings(
+        host="127.0.0.1",
+        port=8000,
+        alert_poll_seconds=60,
+        zero_fake_guard_default=False,
+        market_hours_only_default=False,
+        angel_api_key="",
+        angel_client_id="",
+        angel_password="",
+        angel_totp_secret="",
+        finnhub_api_key="",
+        supabase_url="",
+        supabase_service_key="",
+        firebase_service_account_json="",
+    )
+    storage = ServerStorage(cfg, store_path=tmp_path / "state.json")
+    app = create_app(custom_settings=cfg, custom_storage=storage, start_workers=False)
+    app.state.hub.binance._quotes["BTCUSDT"] = QuoteOut(
+        symbol="BTCUSDT",
+        ltp=48123.45,
+        prev_close=47000.0,
+        change_pct=2.39,
+        source="Binance WS",
+        updated_at="2026-12-08T00:00:00Z",
+    )
+    client = TestClient(app)
+    with client.websocket_connect("/ws/stream?device_id=test_dev") as ws:
+        hello = ws.receive_json()
+        assert hello["type"] == "connected"
+        snap = ws.receive_json()
+        assert snap["type"] == "quote_ticks"
+        assert snap["quotes"]["BTCUSDT"]["ltp"] == 48123.45

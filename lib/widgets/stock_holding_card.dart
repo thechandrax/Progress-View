@@ -110,31 +110,13 @@ class StockHoldingCard extends StatelessWidget {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 6.5,
-                              height: 6.5,
-                              margin: const EdgeInsets.only(right: 4),
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF10B981),
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const Text(
-                              'Live ',
-                              style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
-                            ),
-                            Text(
-                              formatInr(ltp),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13.5,
-                                color: Color(0xFF0F172A),
-                              ),
-                            ),
-                          ],
+                        Text(
+                          formatInr(ltp),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13.5,
+                            color: Color(0xFF0F172A),
+                          ),
                         ),
                         const SizedBox(height: 2),
                         Text(
@@ -394,30 +376,13 @@ class StockHoldingCard extends StatelessWidget {
                         SharesQtyBadge(qty: holding.totalQty, compact: true),
                       ],
                     ),
-                    Row(
-                      children: [
-                        Container(
-                          width: 6.5,
-                          height: 6.5,
-                          margin: const EdgeInsets.only(right: 4),
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF10B981),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const Text(
-                          'Live ',
-                          style: TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
-                        ),
-                        Text(
-                          formatInr(ltp),
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF0F172A),
-                          ),
-                        ),
-                      ],
+                    Text(
+                      formatInr(ltp),
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0F172A),
+                      ),
                     ),
                   ],
                 ),

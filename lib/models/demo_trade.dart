@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../data/price_service.dart';
 
 enum DemoAssetClass { stock, indexOption, stockOption }
 enum DemoTradeType { buy, sell }
@@ -16,7 +17,7 @@ class DemoTrade {
   final DemoOptionType? optionType;  // CE, PE, or null
   final double? strikePrice;
   final String? expiry;          // e.g. 05-DEC-2026
-  int qty;                       // Total quantity in units
+  double qty;                    // Total quantity in units (supports fractional Crypto/US shares)
   int lots;                      // Number of lots (for options)
   final int lotSize;             // Lot multiplier (e.g. 25 for NIFTY, 15 for BANKNIFTY, 1 for stock)
   double entryPrice;             // Weighted average entry price
@@ -26,6 +27,7 @@ class DemoTrade {
   double? targetPrice;
   double? stopLossPrice;
   double marginBlocked;          // Virtual cash locked for this position
+  final String currency;         // 'INR' for India NSE/F&O, 'USD' for Crypto & US Stocks
   final DateTime openedAt;
   DateTime? closedAt;
   final String? algoRuleId;
@@ -41,7 +43,7 @@ class DemoTrade {
     this.optionType,
     this.strikePrice,
     this.expiry,
-    required this.qty,
+    required num qty,
     required this.lots,
     required this.lotSize,
     required this.entryPrice,
@@ -51,12 +53,22 @@ class DemoTrade {
     this.targetPrice,
     this.stopLossPrice,
     required this.marginBlocked,
+    String? currency,
     required this.openedAt,
     this.closedAt,
     this.algoRuleId,
     this.algoNote,
-  });
+  })  : qty = qty.toDouble(),
+        currency = currency ??
+            ((HybridIndianPriceService.isCryptoSymbol(symbol) ||
+                    HybridIndianPriceService.isUsSymbol(symbol))
+                ? 'USD'
+                : 'INR');
 
+  bool get isUsd =>
+      currency.toUpperCase() == 'USD' ||
+      HybridIndianPriceService.isCryptoSymbol(symbol) ||
+      HybridIndianPriceService.isUsSymbol(symbol);
   bool get isOpen => status == DemoOrderStatus.open;
   bool get isClosed => status == DemoOrderStatus.closed;
   bool get isBuy => tradeType == DemoTradeType.buy;
@@ -126,6 +138,7 @@ class DemoTrade {
       'targetPrice': targetPrice,
       'stopLossPrice': stopLossPrice,
       'marginBlocked': marginBlocked,
+      'currency': currency,
       'openedAt': openedAt.toIso8601String(),
       'closedAt': closedAt?.toIso8601String(),
       'algoRuleId': algoRuleId,
@@ -158,7 +171,7 @@ class DemoTrade {
           : null,
       strikePrice: (map['strikePrice'] as num?)?.toDouble(),
       expiry: map['expiry'] as String?,
-      qty: (map['qty'] as num).toInt(),
+      qty: (map['qty'] as num).toDouble(),
       lots: (map['lots'] as num?)?.toInt() ?? 1,
       lotSize: (map['lotSize'] as num?)?.toInt() ?? 1,
       entryPrice: (map['entryPrice'] as num).toDouble(),
@@ -171,6 +184,7 @@ class DemoTrade {
       targetPrice: (map['targetPrice'] as num?)?.toDouble(),
       stopLossPrice: (map['stopLossPrice'] as num?)?.toDouble(),
       marginBlocked: (map['marginBlocked'] as num?)?.toDouble() ?? 0.0,
+      currency: map['currency']?.toString(),
       openedAt: DateTime.parse(map['openedAt'] as String),
       closedAt: map['closedAt'] != null ? DateTime.parse(map['closedAt'] as String) : null,
       algoRuleId: map['algoRuleId']?.toString(),
@@ -191,6 +205,7 @@ class DemoAlgoRule {
   final String? groupName;
   final List<String> groupSymbols;
   final int qty;
+  final double? buyAmount; // Optional money budget (in $ for Crypto/US or ₹ for India)
   final String? buyAlertId;
   final String buyAlertLabel;
   final String? sellAlertId;
@@ -212,6 +227,7 @@ class DemoAlgoRule {
     this.groupName,
     this.groupSymbols = const [],
     required this.qty,
+    this.buyAmount,
     this.buyAlertId,
     this.buyAlertLabel = 'None',
     this.sellAlertId,
@@ -229,6 +245,14 @@ class DemoAlgoRule {
   bool get isGroupRule =>
       groupSymbols.isNotEmpty || (groupId != null && groupId!.isNotEmpty);
 
+  bool get isUsdMarket =>
+      exchange.toUpperCase() == 'CRYPTO' ||
+      exchange.toUpperCase() == 'US' ||
+      HybridIndianPriceService.isCryptoSymbol(symbol, exchange: exchange) ||
+      HybridIndianPriceService.isUsSymbol(symbol, exchange: exchange);
+
+  bool get usesAmountSizing => buyAmount != null && buyAmount! > 0;
+
   bool matchesSymbol(String sym) {
     final clean = sym.trim().toUpperCase();
     return isGroupRule ? groupSymbols.contains(clean) : symbol == clean;
@@ -242,6 +266,7 @@ class DemoAlgoRule {
     String? groupName,
     List<String>? groupSymbols,
     int? qty,
+    double? buyAmount,
     String? buyAlertId,
     String? buyAlertLabel,
     String? sellAlertId,
@@ -259,6 +284,7 @@ class DemoAlgoRule {
     bool clearTargetProfit = false,
     bool clearStopLoss = false,
     bool clearGroup = false,
+    bool clearBuyAmount = false,
   }) {
     return DemoAlgoRule(
       id: id ?? this.id,
@@ -268,6 +294,7 @@ class DemoAlgoRule {
       groupName: clearGroup ? null : (groupName ?? this.groupName),
       groupSymbols: clearGroup ? const [] : (groupSymbols ?? this.groupSymbols),
       qty: qty ?? this.qty,
+      buyAmount: clearBuyAmount ? null : (buyAmount ?? this.buyAmount),
       buyAlertId: clearBuyAlert ? null : (buyAlertId ?? this.buyAlertId),
       buyAlertLabel: buyAlertLabel ?? this.buyAlertLabel,
       sellAlertId: clearSellAlert ? null : (sellAlertId ?? this.sellAlertId),
@@ -292,6 +319,7 @@ class DemoAlgoRule {
       'group_name': groupName,
       'group_symbols': groupSymbols,
       'qty': qty,
+      'buy_amount': buyAmount,
       'buy_alert_id': buyAlertId,
       'buy_alert_label': buyAlertLabel,
       'sell_alert_id': sellAlertId,
@@ -321,6 +349,7 @@ class DemoAlgoRule {
       groupName: map['group_name']?.toString(),
       groupSymbols: rawGroupSyms,
       qty: ((map['qty'] as num?)?.toInt() ?? 1).clamp(1, 1000000),
+      buyAmount: (map['buy_amount'] as num?)?.toDouble(),
       buyAlertId: map['buy_alert_id']?.toString(),
       buyAlertLabel: map['buy_alert_label']?.toString() ?? 'None',
       sellAlertId: map['sell_alert_id']?.toString(),

@@ -1450,6 +1450,7 @@ void main() {
     );
     expect(find.textContaining('sh @'), findsNothing);
     expect(find.textContaining('Shares'), findsNothing);
+    expect(find.textContaining('Live'), findsNothing);
     expect(find.text('150'), findsOneWidget);
     expect(find.text('100'), findsOneWidget);
     expect(find.text('50'), findsOneWidget);
@@ -1500,6 +1501,7 @@ void main() {
     expect(find.text('RSI 1M'), findsOneWidget);
     expect(find.text('Arrange'), findsNothing);
     expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+    expect(find.text('Custom'), findsOneWidget);
     expect(find.text('ON'), findsOneWidget);
     expect(find.text('C-1'), findsOneWidget);
     expect(find.text('RSI Crossing Up 55.0'), findsOneWidget);
@@ -1661,20 +1663,22 @@ void main() {
     expect(algo.openPositions.first.qty, 20);
     expect(algo.openPositions.first.entryPrice, 1350.0);
 
-    // 5. UI check: Top title "Trading" + slide buttons "Demo Trading" & "Algo Trading"
+    // 5. UI check: Top title "Trading" + Algo Trading FIRST & Default + Demo Trading second
     await tester.pumpWidget(
       const ProviderScope(
         child: MaterialApp(home: DemoTradingScreen()),
       ),
     );
-    await tester.pump();
-    expect(find.text('Trading'), findsOneWidget);
-    expect(find.text('Demo Trading'), findsOneWidget);
-    expect(find.text('Algo Trading'), findsOneWidget);
-    expect(find.text('Positions (0)'), findsOneWidget); // Demo has 0 positions!
-    await tester.tap(find.text('Algo Trading'));
     await tester.pumpAndSettle();
-    expect(find.text('Positions (1)'), findsOneWidget); // Algo has 1 averaged position!
+    expect(find.text('Trading'), findsOneWidget);
+    expect(find.text('Algo Trading'), findsOneWidget);
+    expect(find.text('Demo Trading'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Algo Trading')).dx,
+      lessThan(tester.getTopLeft(find.text('Demo Trading')).dx),
+    );
+    expect(find.text('Positions (1)'), findsOneWidget); // Opens to Algo by default (1 averaged position)
+    expect(find.text('Average Same Stock Buys'), findsNothing); // Removed from Algo Positions
     expect(find.text('Analytics'), findsOneWidget);
     expect(find.text('Watchlist (1)'), findsOneWidget);
     final posX = tester.getTopLeft(find.text('Positions (1)')).dx;
@@ -1682,15 +1686,78 @@ void main() {
     final watchX = tester.getTopLeft(find.text('Watchlist (1)')).dx;
     expect(posX, lessThan(anaX));
     expect(anaX, lessThan(watchX));
+
+    // Switch to Demo Trading -> completely separate 0 positions
+    await tester.tap(find.text('Demo Trading'));
+    await tester.pumpAndSettle();
+    expect(find.text('Positions (0)'), findsOneWidget);
+
+    // Switch back to Algo -> Watchlist: no Portfolio card, no Fully Auto switch, ON/OFF toggle for Average
+    await tester.tap(find.text('Algo Trading'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Watchlist (1)'));
     await tester.pumpAndSettle();
-    expect(find.text('Fully Auto Algo Trading'), findsOneWidget);
+    expect(find.text('Algo Virtual Portfolio'), findsNothing);
+    expect(find.text('Fully Auto Algo Trading'), findsNothing);
+    expect(find.text('Average Stock on Multiple Buys'), findsOneWidget);
+    expect(find.byType(Checkbox), findsNothing);
     expect(find.text('RELIANCE (10 Qty)'), findsOneWidget);
 
     await algo.deleteAlgoRule('algo_rel_1');
     await algo.resetAlgoAccount();
     await algo.setAverageSameStock(false);
     await demo.resetDemoAccount();
+  });
+
+  test('Algo & Demo separate USD Wallet handles Crypto & US Dollar-Amount fractional buying accurately', () async {
+    SharedPreferences.setMockInitialValues({});
+    final algo = AlgoTradingService.instance;
+    await algo.resetAlgoAccount();
+    final initialInr = algo.availableCash;
+    final initialUsd = algo.availableUsdCash;
+
+    await algo.upsertAlgoRule(
+      DemoAlgoRule(
+        id: 'algo_btc_usd',
+        symbol: 'BTCUSDT',
+        exchange: 'CRYPTO',
+        qty: 1,
+        buyAmount: 100.0, // $100 investment instead of 10 BTC!
+        buyAlertId: 'btc_buy_1',
+        buyAlertLabel: 'BTCUSDT RSI < 30',
+        targetProfitPct: 10.0,
+        createdAt: DateTime(2026, 12, 8, 12, 0),
+      ),
+    );
+
+    await algo.processTriggeredAlertLogs([
+      AlertTriggerLog(
+        id: 'btc_log_1',
+        alertId: 'btc_buy_1',
+        symbol: 'BTCUSDT',
+        title: 'Alert on BTCUSDT at 50000.00',
+        message: 'RSI 3M < 30',
+        timeframe: '3m',
+        triggeredValue: 28.0,
+        triggeredAt: DateTime(2026, 12, 8, 12, 5),
+      ),
+    ]);
+
+    expect(algo.availableCash, initialInr); // INR untouched!
+    expect(algo.availableUsdCash, closeTo(initialUsd - 100.0, 0.01));
+    expect(algo.openPositions.length, 1);
+    final btcPos = algo.openPositions.first;
+    expect(btcPos.isUsd, isTrue);
+    expect(btcPos.qty, closeTo(0.002, 1e-6));
+    expect(algo.algoRules.first.lastActionText, contains(r'$50000.00'));
+
+    await algo.updatePrices({'BTCUSDT': 52000.0});
+    final summary = algo.getSummary();
+    expect(summary.usdUnrealizedPnl, closeTo(4.0, 0.01)); // 0.002 * +2000 = +$4.00
+    expect(summary.totalUnrealizedPnl, 0.0); // INR MTM stays 0
+
+    await algo.deleteAlgoRule('algo_btc_usd');
+    await algo.resetAlgoAccount();
   });
 
   test('Algo Group Watchlist executes Buy/Sell on member stocks & Clear History blocks stale cloud logs', () async {

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../data/price_service.dart';
 import '../../models/demo_trade.dart';
 import '../sync/local_storage_sync.dart';
 
@@ -12,6 +13,14 @@ class DemoTradingSummary {
   final double totalUnrealizedPnl;
   final double totalRealizedPnl;
   final double portfolioValue;
+  final double usdInitialCapital;
+  final double usdAvailableCash;
+  final double usdUsedMargin;
+  final double usdUnrealizedPnl;
+  final double usdRealizedPnl;
+  final double usdPortfolioValue;
+  final int inrOpenCount;
+  final int usdOpenCount;
   final int openPositionsCount;
   final int closedTradesCount;
   final int winTradesCount;
@@ -25,12 +34,23 @@ class DemoTradingSummary {
     required this.totalUnrealizedPnl,
     required this.totalRealizedPnl,
     required this.portfolioValue,
+    this.usdInitialCapital = 10000.0,
+    this.usdAvailableCash = 10000.0,
+    this.usdUsedMargin = 0.0,
+    this.usdUnrealizedPnl = 0.0,
+    this.usdRealizedPnl = 0.0,
+    this.usdPortfolioValue = 10000.0,
+    this.inrOpenCount = 0,
+    this.usdOpenCount = 0,
     required this.openPositionsCount,
     required this.closedTradesCount,
     required this.winTradesCount,
     required this.lossTradesCount,
     required this.winRatePercent,
   });
+
+  bool get hasUsdActivity =>
+      usdOpenCount > 0 || usdUsedMargin > 0 || usdRealizedPnl != 0 || usdUnrealizedPnl != 0;
 }
 
 /// Shared virtual portfolio accounting ledger used independently by Demo Trading and Algo Trading.
@@ -43,6 +63,7 @@ class VirtualPortfolioLedger {
     required this.averageSameStockKey,
     required this.onChanged,
     this.defaultCapital = 1000000.0,
+    this.defaultUsdCapital = 10000.0,
   });
 
   final String cashKey;
@@ -52,17 +73,32 @@ class VirtualPortfolioLedger {
   final String averageSameStockKey;
   final VoidCallback onChanged;
   final double defaultCapital;
+  final double defaultUsdCapital;
+
+  String get usdCashKey => '${cashKey}_usd';
+  String get usdInitialCapitalKey => '${initialCapitalKey}_usd';
 
   double initialCapital = 1000000.0;
   double availableCash = 1000000.0;
+  double initialUsdCapital = 10000.0;
+  double availableUsdCash = 10000.0;
   final List<DemoTrade> openPositions = [];
   final List<DemoTrade> closedTrades = [];
   bool averageSameStock = false; // Default OFF: separate position cards unless enabled
   bool isLoaded = false;
 
+  static bool isUsdSymbol(String symbol, {String? currency}) {
+    if (currency?.toUpperCase() == 'USD') return true;
+    return HybridIndianPriceService.isCryptoSymbol(symbol) ||
+        HybridIndianPriceService.isUsSymbol(symbol);
+  }
+
   void loadFromPrefs(SharedPreferences prefs) {
     initialCapital = prefs.getDouble(initialCapitalKey) ?? defaultCapital;
     availableCash = prefs.getDouble(cashKey) ?? initialCapital;
+    initialUsdCapital = prefs.getDouble(usdInitialCapitalKey) ?? defaultUsdCapital;
+    final hasUsdCashKey = prefs.containsKey(usdCashKey);
+    availableUsdCash = prefs.getDouble(usdCashKey) ?? initialUsdCapital;
     averageSameStock = prefs.getBool(averageSameStockKey) ?? false;
 
     final openRaw = prefs.getString(openTradesKey);
@@ -83,12 +119,24 @@ class VirtualPortfolioLedger {
       }
     }
 
+    // One-time migration: refund any legacy Crypto/US open margin back into INR wallet
+    if (!hasUsdCashKey && openPositions.any((p) => p.isUsd)) {
+      double legacyUsdMargin = 0.0;
+      for (final p in openPositions) {
+        if (p.isUsd) legacyUsdMargin += p.marginBlocked;
+      }
+      availableCash = min(initialCapital, availableCash + legacyUsdMargin);
+      availableUsdCash = max(0.0, initialUsdCapital - legacyUsdMargin);
+    }
+
     isLoaded = true;
   }
 
   Future<void> persistToPrefs(SharedPreferences prefs) async {
     await prefs.setDouble(initialCapitalKey, initialCapital);
     await prefs.setDouble(cashKey, availableCash);
+    await prefs.setDouble(usdInitialCapitalKey, initialUsdCapital);
+    await prefs.setDouble(usdCashKey, availableUsdCash);
     await prefs.setBool(averageSameStockKey, averageSameStock);
     await prefs.setString(
       openTradesKey,
@@ -105,6 +153,8 @@ class VirtualPortfolioLedger {
     return {
       'initial_capital': initialCapital,
       'available_cash': availableCash,
+      'initial_usd_capital': initialUsdCapital,
+      'available_usd_cash': availableUsdCash,
       'average_same_stock': averageSameStock,
       'open_positions': openPositions.map((e) => e.toMap()).toList(),
       'closed_trades': closedTrades.map((e) => e.toMap()).toList(),
@@ -119,6 +169,16 @@ class VirtualPortfolioLedger {
     }
     if (map.containsKey('available_cash')) {
       availableCash = (map['available_cash'] as num).toDouble();
+    }
+    if (map.containsKey('initial_usd_capital')) {
+      initialUsdCapital = (map['initial_usd_capital'] as num).toDouble();
+    } else {
+      initialUsdCapital = defaultUsdCapital;
+    }
+    if (map.containsKey('available_usd_cash')) {
+      availableUsdCash = (map['available_usd_cash'] as num).toDouble();
+    } else {
+      availableUsdCash = initialUsdCapital;
     }
     if (map.containsKey('average_same_stock')) {
       averageSameStock = map['average_same_stock'] as bool? ?? false;
@@ -142,20 +202,21 @@ class VirtualPortfolioLedger {
     required DemoAssetClass assetClass,
     required DemoTradeType tradeType,
     required DemoProductType productType,
-    required int qty,
+    required num qty,
     required double price,
   }) {
+    final q = qty.toDouble();
     if (assetClass == DemoAssetClass.indexOption || assetClass == DemoAssetClass.stockOption) {
       if (tradeType == DemoTradeType.buy) {
-        return qty * price;
+        return q * price;
       } else {
-        return (qty * price) + 35000.0;
+        return (q * price) + 35000.0;
       }
     } else {
       if (productType == DemoProductType.mis) {
-        return (qty * price) / 5.0;
+        return (q * price) / 5.0;
       } else {
-        return qty * price;
+        return q * price;
       }
     }
   }
@@ -181,14 +242,21 @@ class VirtualPortfolioLedger {
     return p.symbol == symbol;
   }
 
-  DemoTrade _closeLot(DemoTrade existing, int unitsToClose, double exitPrice, {String? closeNote}) {
+  DemoTrade _closeLot(DemoTrade existing, double unitsToClose, double exitPrice, {String? closeNote}) {
     final double closedPnl = existing.isBuy
         ? (exitPrice - existing.entryPrice) * unitsToClose
         : (existing.entryPrice - exitPrice) * unitsToClose;
 
-    final double marginToRelease = (unitsToClose / existing.qty) * existing.marginBlocked;
-    availableCash += (marginToRelease + closedPnl);
-    if (availableCash < 0) availableCash = 0.0;
+    final double marginToRelease = existing.qty > 0
+        ? (unitsToClose / existing.qty) * existing.marginBlocked
+        : existing.marginBlocked;
+    if (existing.isUsd) {
+      availableUsdCash += (marginToRelease + closedPnl);
+      if (availableUsdCash < 0) availableUsdCash = 0.0;
+    } else {
+      availableCash += (marginToRelease + closedPnl);
+      if (availableCash < 0) availableCash = 0.0;
+    }
 
     final closedRecord = DemoTrade(
       id: 'dt_${DateTime.now().microsecondsSinceEpoch}_closed',
@@ -201,13 +269,14 @@ class VirtualPortfolioLedger {
       strikePrice: existing.strikePrice,
       expiry: existing.expiry,
       qty: unitsToClose,
-      lots: (unitsToClose / existing.lotSize).round(),
+      lots: max(1, (unitsToClose / existing.lotSize).round()),
       lotSize: existing.lotSize,
       entryPrice: existing.entryPrice,
       currentLtp: exitPrice,
       exitPrice: exitPrice,
       status: DemoOrderStatus.closed,
       marginBlocked: marginToRelease,
+      currency: existing.currency,
       openedAt: existing.openedAt,
       closedAt: DateTime.now(),
       algoRuleId: existing.algoRuleId,
@@ -216,7 +285,8 @@ class VirtualPortfolioLedger {
     closedTrades.insert(0, closedRecord);
 
     existing.qty -= unitsToClose;
-    existing.lots = (existing.qty / existing.lotSize).round();
+    if (existing.qty < 1e-8) existing.qty = 0.0;
+    existing.lots = max(0, (existing.qty / existing.lotSize).round());
     existing.marginBlocked -= marginToRelease;
     existing.currentLtp = exitPrice;
     return closedRecord;
@@ -231,16 +301,21 @@ class VirtualPortfolioLedger {
     DemoOptionType? optionType,
     double? strikePrice,
     String? expiry,
-    required int qty,
+    required num qty,
     required int lots,
     required int lotSize,
     required double entryPrice,
     double? targetPrice,
     double? stopLossPrice,
     bool? mergeSameSide,
+    String? currency,
     String? algoRuleId,
     String? algoNote,
   }) {
+    final double orderQty = qty.toDouble();
+    final bool isUsd = isUsdSymbol(symbol, currency: currency);
+    final String effCurrency = isUsd ? 'USD' : 'INR';
+    final String currPrefix = isUsd ? r'$' : '₹';
     final bool shouldAverage = mergeSameSide ?? averageSameStock;
 
     // 1. Check opposite-side open positions first (FIFO partial or full square-off)
@@ -262,24 +337,24 @@ class VirtualPortfolioLedger {
     }
 
     if (oppositeIndices.isNotEmpty) {
-      int remainingQty = qty;
+      double remainingQty = orderQty;
       DemoTrade? lastClosed;
       for (final idx in oppositeIndices) {
-        if (remainingQty <= 0) break;
+        if (remainingQty <= 1e-8) break;
         final existing = openPositions[idx];
         final units = min(existing.qty, remainingQty);
         lastClosed = _closeLot(existing, units, entryPrice, closeNote: algoNote);
         remainingQty -= units;
-        if (existing.qty <= 0) {
+        if (existing.qty <= 1e-8) {
           openPositions.removeAt(idx);
         }
       }
 
-      if (remainingQty <= 0 && lastClosed != null) {
+      if (remainingQty <= 1e-8 && lastClosed != null) {
         return lastClosed;
       }
 
-      final surplusLots = (remainingQty / lotSize).round();
+      final surplusLots = max(1, (remainingQty / lotSize).round());
       final surplusMargin = calculateRequiredMargin(
         assetClass: assetClass,
         tradeType: tradeType,
@@ -287,10 +362,15 @@ class VirtualPortfolioLedger {
         qty: remainingQty,
         price: entryPrice,
       );
-      if (availableCash < surplusMargin) {
-        throw 'Insufficient Virtual Capital for reverse position! Required margin is ₹${surplusMargin.toStringAsFixed(2)}, but available balance is ₹${availableCash.toStringAsFixed(2)}.';
+      final avail = isUsd ? availableUsdCash : availableCash;
+      if (avail < surplusMargin) {
+        throw 'Insufficient ${isUsd ? 'USD' : 'Virtual'} Capital for reverse position! Required is $currPrefix${surplusMargin.toStringAsFixed(2)}, available is $currPrefix${avail.toStringAsFixed(2)}.';
       }
-      availableCash -= surplusMargin;
+      if (isUsd) {
+        availableUsdCash -= surplusMargin;
+      } else {
+        availableCash -= surplusMargin;
+      }
       final newReverseTrade = DemoTrade(
         id: 'dt_${DateTime.now().microsecondsSinceEpoch}_rev',
         symbol: symbol,
@@ -310,6 +390,7 @@ class VirtualPortfolioLedger {
         targetPrice: targetPrice,
         stopLossPrice: stopLossPrice,
         marginBlocked: surplusMargin,
+        currency: effCurrency,
         openedAt: DateTime.now(),
         algoRuleId: algoRuleId,
         algoNote: algoNote,
@@ -340,24 +421,29 @@ class VirtualPortfolioLedger {
           assetClass: assetClass,
           tradeType: tradeType,
           productType: productType,
-          qty: qty,
+          qty: orderQty,
           price: entryPrice,
         );
 
-        if (availableCash < marginRequired) {
-          throw 'Insufficient Virtual Capital! Required margin is ₹${marginRequired.toStringAsFixed(2)}, but available balance is ₹${availableCash.toStringAsFixed(2)}.';
+        final avail = isUsd ? availableUsdCash : availableCash;
+        if (avail < marginRequired) {
+          throw 'Insufficient ${isUsd ? 'USD' : 'Virtual'} Capital! Required is $currPrefix${marginRequired.toStringAsFixed(2)}, available is $currPrefix${avail.toStringAsFixed(2)}.';
         }
 
-        availableCash -= marginRequired;
+        if (isUsd) {
+          availableUsdCash -= marginRequired;
+        } else {
+          availableCash -= marginRequired;
+        }
 
-        final newTotalQty = existing.qty + qty;
+        final newTotalQty = existing.qty + orderQty;
         final newLots = existing.lots + lots;
         final weightedAvgPrice =
-            ((existing.qty * existing.entryPrice) + (qty * entryPrice)) / newTotalQty;
+            ((existing.qty * existing.entryPrice) + (orderQty * entryPrice)) / newTotalQty;
 
         existing.qty = newTotalQty;
         existing.lots = newLots;
-        existing.entryPrice = double.parse(weightedAvgPrice.toStringAsFixed(2));
+        existing.entryPrice = double.parse(weightedAvgPrice.toStringAsFixed(6));
         existing.currentLtp = entryPrice;
         existing.marginBlocked += marginRequired;
         if (targetPrice != null) existing.targetPrice = targetPrice;
@@ -371,15 +457,20 @@ class VirtualPortfolioLedger {
       assetClass: assetClass,
       tradeType: tradeType,
       productType: productType,
-      qty: qty,
+      qty: orderQty,
       price: entryPrice,
     );
 
-    if (availableCash < marginRequired) {
-      throw 'Insufficient Virtual Capital! Required margin is ₹${marginRequired.toStringAsFixed(2)}, but available balance is ₹${availableCash.toStringAsFixed(2)}.';
+    final avail = isUsd ? availableUsdCash : availableCash;
+    if (avail < marginRequired) {
+      throw 'Insufficient ${isUsd ? 'USD' : 'Virtual'} Capital! Required is $currPrefix${marginRequired.toStringAsFixed(2)}, available is $currPrefix${avail.toStringAsFixed(2)}.';
     }
 
-    availableCash -= marginRequired;
+    if (isUsd) {
+      availableUsdCash -= marginRequired;
+    } else {
+      availableCash -= marginRequired;
+    }
 
     final trade = DemoTrade(
       id: 'dt_${DateTime.now().microsecondsSinceEpoch}_${1000 + openPositions.length}',
@@ -391,7 +482,7 @@ class VirtualPortfolioLedger {
       optionType: optionType,
       strikePrice: strikePrice,
       expiry: expiry,
-      qty: qty,
+      qty: orderQty,
       lots: lots,
       lotSize: lotSize,
       entryPrice: entryPrice,
@@ -400,6 +491,7 @@ class VirtualPortfolioLedger {
       targetPrice: targetPrice,
       stopLossPrice: stopLossPrice,
       marginBlocked: marginRequired,
+      currency: effCurrency,
       openedAt: DateTime.now(),
       algoRuleId: algoRuleId,
       algoNote: algoNote,
@@ -423,8 +515,13 @@ class VirtualPortfolioLedger {
     if (closeNote != null) trade.algoNote = closeNote;
 
     final pnl = trade.realizedPnl;
-    availableCash += (trade.marginBlocked + pnl);
-    if (availableCash < 0) availableCash = 0.0;
+    if (trade.isUsd) {
+      availableUsdCash += (trade.marginBlocked + pnl);
+      if (availableUsdCash < 0) availableUsdCash = 0.0;
+    } else {
+      availableCash += (trade.marginBlocked + pnl);
+      if (availableCash < 0) availableCash = 0.0;
+    }
 
     openPositions.removeAt(idx);
     closedTrades.insert(0, trade);
@@ -448,8 +545,16 @@ class VirtualPortfolioLedger {
     availableCash = max(0.0, availableCash + delta);
   }
 
+  void setInitialUsdCapitalSync(double newUsdCapital) {
+    final sanitized = newUsdCapital.clamp(100.0, 100000000.0);
+    final delta = sanitized - initialUsdCapital;
+    initialUsdCapital = sanitized;
+    availableUsdCash = max(0.0, availableUsdCash + delta);
+  }
+
   void resetAccountSync() {
     availableCash = initialCapital;
+    availableUsdCash = initialUsdCapital;
     openPositions.clear();
     closedTrades.clear();
   }
@@ -457,13 +562,20 @@ class VirtualPortfolioLedger {
   bool updatePricesSync(Map<String, double> priceMap) {
     bool hasChanged = false;
     for (final pos in openPositions) {
-      double? newLtp;
-      if (priceMap.containsKey(pos.displayName)) {
-        newLtp = priceMap[pos.displayName];
-      } else if (priceMap.containsKey(pos.symbol)) {
-        newLtp = priceMap[pos.symbol];
-      } else if (priceMap.containsKey('${pos.symbol}.NS')) {
-        newLtp = priceMap['${pos.symbol}.NS'];
+      final clean = pos.symbol
+          .replaceAll('.NS', '')
+          .replaceAll('.BO', '')
+          .replaceAll('.US', '')
+          .trim()
+          .toUpperCase();
+      double? newLtp = priceMap[pos.displayName] ??
+          priceMap[pos.symbol] ??
+          priceMap[clean] ??
+          priceMap['$clean.NS'] ??
+          priceMap['$clean.BO'] ??
+          priceMap['$clean.US'];
+      if (newLtp == null && HybridIndianPriceService.isCryptoSymbol(clean)) {
+        newLtp = priceMap[HybridIndianPriceService.toBinancePair(clean)];
       }
 
       if (newLtp != null && newLtp > 0 && newLtp != pos.currentLtp) {
@@ -475,19 +587,36 @@ class VirtualPortfolioLedger {
   }
 
   DemoTradingSummary getSummary() {
-    double usedMargin = 0.0;
-    double totalUnrealizedPnl = 0.0;
+    double inrUsedMargin = 0.0;
+    double inrUnrealizedPnl = 0.0;
+    double usdUsedMargin = 0.0;
+    double usdUnrealizedPnl = 0.0;
+    int inrOpenCount = 0;
+    int usdOpenCount = 0;
+
     for (final p in openPositions) {
-      usedMargin += p.marginBlocked;
-      totalUnrealizedPnl += p.unrealizedPnl;
+      if (p.isUsd) {
+        usdUsedMargin += p.marginBlocked;
+        usdUnrealizedPnl += p.unrealizedPnl;
+        usdOpenCount++;
+      } else {
+        inrUsedMargin += p.marginBlocked;
+        inrUnrealizedPnl += p.unrealizedPnl;
+        inrOpenCount++;
+      }
     }
 
-    double totalRealizedPnl = 0.0;
+    double inrRealizedPnl = 0.0;
+    double usdRealizedPnl = 0.0;
     int winCount = 0;
     int lossCount = 0;
     for (final c in closedTrades) {
       final p = c.realizedPnl;
-      totalRealizedPnl += p;
+      if (c.isUsd) {
+        usdRealizedPnl += p;
+      } else {
+        inrRealizedPnl += p;
+      }
       if (p > 0) {
         winCount++;
       } else if (p < 0) {
@@ -497,15 +626,24 @@ class VirtualPortfolioLedger {
 
     final totalTrades = winCount + lossCount;
     final winRate = totalTrades > 0 ? ((winCount / totalTrades) * 100.0) : 0.0;
-    final netPortfolioValue = availableCash + usedMargin + totalUnrealizedPnl;
+    final inrPortfolioValue = availableCash + inrUsedMargin + inrUnrealizedPnl;
+    final usdPortfolioValue = availableUsdCash + usdUsedMargin + usdUnrealizedPnl;
 
     return DemoTradingSummary(
       initialCapital: initialCapital,
       availableCash: availableCash,
-      usedMargin: usedMargin,
-      totalUnrealizedPnl: totalUnrealizedPnl,
-      totalRealizedPnl: totalRealizedPnl,
-      portfolioValue: netPortfolioValue,
+      usedMargin: inrUsedMargin,
+      totalUnrealizedPnl: inrUnrealizedPnl,
+      totalRealizedPnl: inrRealizedPnl,
+      portfolioValue: inrPortfolioValue,
+      usdInitialCapital: initialUsdCapital,
+      usdAvailableCash: availableUsdCash,
+      usdUsedMargin: usdUsedMargin,
+      usdUnrealizedPnl: usdUnrealizedPnl,
+      usdRealizedPnl: usdRealizedPnl,
+      usdPortfolioValue: usdPortfolioValue,
+      inrOpenCount: inrOpenCount,
+      usdOpenCount: usdOpenCount,
       openPositionsCount: openPositions.length,
       closedTradesCount: closedTrades.length,
       winTradesCount: winCount,

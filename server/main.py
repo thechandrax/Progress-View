@@ -34,6 +34,21 @@ class WsConnectionManager:
     def __init__(self) -> None:
         self.clients: dict[WebSocket, Optional[str]] = {}
         self.loop: Optional[asyncio.AbstractEventLoop] = None
+        self._dirty_quotes: dict[str, dict[str, Any]] = {}
+        self._flush_task: Optional[asyncio.Task[None]] = None
+
+    def start(self) -> None:
+        if self._flush_task is None or self._flush_task.done():
+            self._flush_task = asyncio.create_task(self._flush_quote_loop(), name="ws-quote-flush")
+
+    async def stop(self) -> None:
+        if self._flush_task is not None:
+            self._flush_task.cancel()
+            try:
+                await self._flush_task
+            except asyncio.CancelledError:
+                pass
+            self._flush_task = None
 
     async def connect(self, ws: WebSocket, device_id: Optional[str]) -> None:
         await ws.accept()
@@ -41,6 +56,27 @@ class WsConnectionManager:
 
     def disconnect(self, ws: WebSocket) -> None:
         self.clients.pop(ws, None)
+
+    def queue_tick(self, symbol: str, quote_dict: dict[str, Any]) -> None:
+        if self.clients:
+            self._dirty_quotes[symbol] = quote_dict
+
+    async def _flush_quote_loop(self) -> None:
+        while True:
+            await asyncio.sleep(0.08)
+            if not self._dirty_quotes or not self.clients:
+                continue
+            batch = self._dirty_quotes
+            self._dirty_quotes = {}
+            payload = {"type": "quote_ticks", "quotes": batch}
+            dead: list[WebSocket] = []
+            for ws in list(self.clients.keys()):
+                try:
+                    await ws.send_json(payload)
+                except Exception:
+                    dead.append(ws)
+            for ws in dead:
+                self.disconnect(ws)
 
     async def send_alert(self, device_id: str, log_obj: dict[str, Any]) -> None:
         dead: list[WebSocket] = []
@@ -67,7 +103,14 @@ def create_app(
     fcm = FcmPushSender(settings)
     auth_client = custom_auth or SupabaseAuthClient(settings)
 
-    hub = CentralMarketHub(settings)
+    hub: CentralMarketHub
+
+    def _on_hub_tick(symbol: str, _ltp: float) -> None:
+        qd = hub.cached_quote_dict(symbol)
+        if qd is not None:
+            ws_manager.queue_tick(symbol, qd)
+
+    hub = CentralMarketHub(settings, on_tick=_on_hub_tick)
     engine = CentralAlertEngine(
         hub=hub,
         storage=storage,
@@ -115,10 +158,12 @@ def create_app(
                 hub.register_subscriptions(crypto_symbols=crypto_syms, nse_tokens=nse_tokens)
             hub.start()
             engine.start()
+            ws_manager.start()
         try:
             yield
         finally:
             if start_workers:
+                await ws_manager.stop()
                 await engine.stop()
                 await hub.stop()
 
@@ -448,6 +493,9 @@ def create_app(
         await ws_manager.connect(ws, device_id)
         try:
             await ws.send_json({"type": "connected", "feeds": hub.status_summary()})
+            snap = hub.all_cached_quote_dicts()
+            if snap:
+                await ws.send_json({"type": "quote_ticks", "quotes": snap})
             while True:
                 # Keep alive & handle ping messages from client
                 msg = await ws.receive_text()

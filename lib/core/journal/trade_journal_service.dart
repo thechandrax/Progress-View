@@ -10,7 +10,7 @@ class TradeJournalEntry {
   final double entryPrice;
   final double exitPrice;
   final double? stopLoss;
-  final int qty;
+  final num qty;
   final String setupTag; // e.g. RSI Pullback, EMA Cross, SuperTrend, Breakout
   final String emotionTag; // Disciplined, Patient, FOMO, Revenge
   final String notes;
@@ -69,7 +69,7 @@ class TradeJournalEntry {
       entryPrice: (map['entryPrice'] as num?)?.toDouble() ?? 0.0,
       exitPrice: (map['exitPrice'] as num?)?.toDouble() ?? 0.0,
       stopLoss: (map['stopLoss'] as num?)?.toDouble(),
-      qty: (map['qty'] as num?)?.toInt() ?? 1,
+      qty: (map['qty'] as num?)?.toDouble() ?? 1.0,
       setupTag: map['setupTag']?.toString() ?? 'RSI Pullback',
       emotionTag: map['emotionTag']?.toString() ?? 'Disciplined',
       notes: map['notes']?.toString() ?? '',

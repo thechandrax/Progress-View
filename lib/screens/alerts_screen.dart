@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/indicators/technical_indicators.dart';
+import '../core/sync/central_server_client.dart';
 import '../data/nse_directory.dart';
 import '../data/price_service.dart';
 import '../data/services/angel_one_service.dart';
@@ -2595,12 +2596,13 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
   String _groupMarketFilter = 'ALL';
   String _groupStockSort = 'CUSTOM';
   String _groupDayFilter = 'ALL';
-  String _activeFilter = 'ENABLED';
+  String _activeFilter = 'ALL';
   final Set<String> _expandedGroupIds = {};
   Map<String, Quote> _groupQuotes = {};
   String _groupQuotesSig = '';
   List<StockGroup> _latestGroups = const [];
   Timer? _groupLiveTimer;
+  StreamSubscription<Map<String, Quote>>? _wsQuotesSub;
 
   Quote? _quoteForSymbol(String s) =>
       _groupQuotes[s] ?? _groupQuotes['$s.NS'] ?? _groupQuotes['$s.BO'];
@@ -2660,7 +2662,13 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     super.initState();
     _tabController = TabController(length: 4, vsync: this);
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
-      _groupLiveTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      _wsQuotesSub = CentralServerClient.instance.liveQuotesStream.listen((ticks) {
+        if (!mounted || ticks.isEmpty || _latestGroups.isEmpty) return;
+        setState(() {
+          _groupQuotes = {..._groupQuotes, ...ticks};
+        });
+      });
+      _groupLiveTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted && _latestGroups.isNotEmpty) {
           _fetchGroupQuotes(_latestGroups);
         }
@@ -2670,6 +2678,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
 
   @override
   void dispose() {
+    _wsQuotesSub?.cancel();
     _groupLiveTimer?.cancel();
     _tabController.dispose();
     super.dispose();
@@ -2716,7 +2725,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
             symbolExchanges: exchMap,
           );
       if (mounted && fetched.isNotEmpty) {
-        setState(() => _groupQuotes = fetched);
+        setState(() => _groupQuotes = {..._groupQuotes, ...fetched});
       }
     } catch (_) {}
   }
@@ -3133,8 +3142,8 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                   child: Row(
                                     children: [
                                       for (final f in const [
+                                        ('ALL', 'Custom'),
                                         ('ENABLED', 'ON'),
-                                        ('ALL', 'All'),
                                         ('DISABLED', 'OFF'),
                                         ('NSE', 'NSE'),
                                         ('CRYPTO', 'Crypto'),
@@ -3730,6 +3739,7 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
   Map<String, Quote> _quotes = {};
   List<Map<String, dynamic>> _items = [];
   Timer? _autoRefreshTimer;
+  StreamSubscription<Map<String, Quote>>? _wsQuotesSub;
 
   @override
   void initState() {
@@ -3737,7 +3747,13 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
     _items = _defaultItems();
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       Future.microtask(_loadPrices);
-      _autoRefreshTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      _wsQuotesSub = CentralServerClient.instance.liveQuotesStream.listen((ticks) {
+        if (!mounted || ticks.isEmpty) return;
+        setState(() {
+          _quotes = {..._quotes, ...ticks};
+        });
+      });
+      _autoRefreshTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) _loadPrices(silent: true);
       });
     }
@@ -3745,6 +3761,7 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
 
   @override
   void dispose() {
+    _wsQuotesSub?.cancel();
     _autoRefreshTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
@@ -3783,7 +3800,7 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
       setState(() {
         _items = list;
         if (fetched.isNotEmpty) {
-          _quotes = fetched;
+          _quotes = {..._quotes, ...fetched};
         }
         _isLoading = false;
       });

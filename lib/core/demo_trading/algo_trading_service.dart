@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/demo_trade.dart';
 import '../../models/technical_alert.dart';
+import '../formatters/inr_formatter.dart';
 import 'virtual_portfolio_ledger.dart';
 
 /// Completely separate Fully-Auto Algo Trading Service.
@@ -40,10 +41,12 @@ class AlgoTradingService extends ChangeNotifier {
 
   double get initialCapital => _ledger.initialCapital;
   double get availableCash => _ledger.availableCash;
+  double get usdInitialCapital => _ledger.initialUsdCapital;
+  double get availableUsdCash => _ledger.availableUsdCash;
   List<DemoTrade> get openPositions => List.unmodifiable(_ledger.openPositions);
   List<DemoTrade> get closedTrades => List.unmodifiable(_ledger.closedTrades);
   bool get averageSameStock => _ledger.averageSameStock; // Default OFF
-  bool get algoAutoTradeEnabled => _algoAutoTradeEnabled;
+  bool get algoAutoTradeEnabled => true; // Always auto-enabled by default
   List<DemoAlgoRule> get algoRules => List.unmodifiable(_algoRules);
   bool get isLoaded => _ledger.isLoaded;
 
@@ -62,10 +65,16 @@ class AlgoTradingService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setInitialUsdCapital(double newUsdCapital) async {
+    await ensureLoaded();
+    _ledger.setInitialUsdCapitalSync(newUsdCapital);
+    await _persistState();
+    notifyListeners();
+  }
+
   Future<void> setAlgoAutoTradeEnabled(bool enabled) async {
     await ensureLoaded();
-    if (_algoAutoTradeEnabled == enabled) return;
-    _algoAutoTradeEnabled = enabled;
+    _algoAutoTradeEnabled = true;
     await _persistState();
     notifyListeners();
   }
@@ -227,25 +236,41 @@ class AlgoTradingService extends ChangeNotifier {
           continue;
         }
 
+        final isUsd = VirtualPortfolioLedger.isUsdSymbol(sym) || rule.isUsdMarket;
+        final priceText = formatPriceTag(execPrice, isUsd: isUsd);
+
         if (isBuyTrigger) {
           try {
+            final double orderQty;
+            if (rule.usesAmountSizing) {
+              final rawQty = rule.buyAmount! / execPrice;
+              orderQty = isUsd
+                  ? double.parse(rawQty.toStringAsFixed(6))
+                  : rawQty.floorToDouble().clamp(1.0, 1000000.0);
+            } else {
+              orderQty = rule.qty.toDouble();
+            }
+            if (orderQty <= 0) {
+              throw 'Order size rounds to 0 units for $sym.';
+            }
             _ledger.executeOrderSync(
               symbol: sym,
               displayName: sym,
               assetClass: DemoAssetClass.stock,
               tradeType: DemoTradeType.buy,
               productType: DemoProductType.cnc,
-              qty: rule.qty,
+              qty: orderQty,
               lots: 1,
               lotSize: 1,
               entryPrice: execPrice,
               mergeSameSide: _ledger.averageSameStock,
+              currency: isUsd ? 'USD' : 'INR',
               algoRuleId: rule.id,
               algoNote: 'Auto-Buy (${rule.buyAlertLabel})',
             );
             _algoRules[i] = rule.copyWith(
               totalBuys: rule.totalBuys + 1,
-              lastActionText: 'Auto-Buy ${rule.qty} $sym @ ₹${execPrice.toStringAsFixed(2)}',
+              lastActionText: 'Auto-Buy ${formatTradeQty(orderQty)} $sym @ $priceText',
               lastActionAt: DateTime.now(),
             );
             executedCount++;
@@ -264,13 +289,13 @@ class AlgoTradingService extends ChangeNotifier {
               .toList();
           if (matchingOpen.isEmpty) {
             _algoRules[i] = rule.copyWith(
-              lastActionText: 'Sell $sym @ ₹${execPrice.toStringAsFixed(2)} (no open position)',
+              lastActionText: 'Sell $sym @ $priceText (no open position)',
               lastActionAt: DateTime.now(),
             );
             handledForLog = true;
             stateMutated = true;
           } else {
-            int soldQty = 0;
+            double soldQty = 0.0;
             for (final pos in matchingOpen) {
               soldQty += pos.qty;
               _ledger.squareOffPositionSync(
@@ -281,7 +306,7 @@ class AlgoTradingService extends ChangeNotifier {
             }
             _algoRules[i] = rule.copyWith(
               totalSells: rule.totalSells + 1,
-              lastActionText: 'Auto-Sell $soldQty $sym @ ₹${execPrice.toStringAsFixed(2)}',
+              lastActionText: 'Auto-Sell ${formatTradeQty(soldQty)} $sym @ $priceText',
               lastActionAt: DateTime.now(),
             );
             executedCount++;
@@ -326,9 +351,10 @@ class AlgoTradingService extends ChangeNotifier {
           .toList();
       if (openForRule.isEmpty) continue;
 
-      int soldQty = 0;
+      double soldQty = 0.0;
       double lastExitLtp = 0;
       String? lastSoldSym;
+      bool lastIsUsd = rule.isUsdMarket;
       String? triggerReason;
 
       for (final pos in openForRule) {
@@ -352,6 +378,7 @@ class AlgoTradingService extends ChangeNotifier {
           soldQty += pos.qty;
           lastExitLtp = pos.currentLtp;
           lastSoldSym = pos.symbol;
+          lastIsUsd = pos.isUsd;
           triggerReason = reason;
           closedCount++;
           mutated = true;
@@ -361,7 +388,7 @@ class AlgoTradingService extends ChangeNotifier {
       if (soldQty > 0 && triggerReason != null) {
         _algoRules[i] = _algoRules[i].copyWith(
           totalSells: _algoRules[i].totalSells + 1,
-          lastActionText: '$triggerReason ($soldQty ${lastSoldSym ?? rule.symbol} @ ₹${lastExitLtp.toStringAsFixed(2)})',
+          lastActionText: '$triggerReason (${formatTradeQty(soldQty)} ${lastSoldSym ?? rule.symbol} @ ${formatPriceTag(lastExitLtp, isUsd: lastIsUsd)})',
           lastActionAt: DateTime.now(),
         );
       }

@@ -11,6 +11,44 @@ String formatInr(double value, {bool includeDecimals = true}) {
   return includeDecimals ? inrFormat.format(value) : inrIntegerFormat.format(value);
 }
 
+final NumberFormat usdFormat =
+    NumberFormat.currency(locale: 'en_US', symbol: r'$', decimalDigits: 2);
+
+final NumberFormat usdIntegerFormat =
+    NumberFormat.currency(locale: 'en_US', symbol: r'$', decimalDigits: 0);
+
+String formatUsd(double value, {bool includeDecimals = true}) {
+  if (includeDecimals && value != 0 && value.abs() < 1.0) {
+    final sign = value < 0 ? '-' : '';
+    return '$sign\$${value.abs().toStringAsFixed(4)}';
+  }
+  return includeDecimals ? usdFormat.format(value) : usdIntegerFormat.format(value);
+}
+
+String formatCurrency(double value, {bool isUsd = false, bool includeDecimals = true}) {
+  return isUsd
+      ? formatUsd(value, includeDecimals: includeDecimals)
+      : formatInr(value, includeDecimals: includeDecimals);
+}
+
+String formatPriceTag(double price, {bool isUsd = false}) {
+  final sym = isUsd ? r'$' : '₹';
+  if (isUsd && price > 0 && price < 1.0) {
+    return '$sym${price.toStringAsFixed(4)}';
+  }
+  return '$sym${price.toStringAsFixed(2)}';
+}
+
+String formatTradeQty(double qty) {
+  if ((qty - qty.roundToDouble()).abs() < 1e-6) {
+    return qty.round().toString();
+  }
+  return qty
+      .toStringAsFixed(6)
+      .replaceFirst(RegExp(r'0+$'), '')
+      .replaceFirst(RegExp(r'\.$'), '');
+}
+
 String formatIndianNumber(num value) {
   final format = NumberFormat.decimalPattern('en_IN');
   return format.format(value);

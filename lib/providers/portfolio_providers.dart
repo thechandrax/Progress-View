@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/analytics/xirr_calculator.dart';
@@ -80,49 +81,101 @@ final accountHoldingsProvider =
   return ref.watch(repoProvider).getHoldings(accountId: accountId);
 });
 
-// Live Quotes Stream with SQLite Caching
-final quotesProvider = StreamProvider<Map<String, Quote>>((ref) async* {
+// Live Quotes Stream with SQLite Caching + Instant WebSocket Tick Broadcasts
+final quotesProvider = StreamProvider<Map<String, Quote>>((ref) {
   final repo = ref.watch(repoProvider);
   final priceService = ref.watch(priceServiceProvider);
+  final controller = StreamController<Map<String, Quote>>();
+  bool disposed = false;
+  StreamSubscription<Map<String, Quote>>? wsSub;
 
-  // 1. Instantly yield cached quotes from SQLite for immediate cold boot rendering
-  final localCache = await repo.getCachedQuotes();
-  yield Map.of(localCache);
+  ref.onDispose(() {
+    disposed = true;
+    wsSub?.cancel();
+    if (!controller.isClosed) controller.close();
+  });
 
-  // If running inside Flutter unit/widget tests, don't enter infinite polling loop
-  if (Platform.environment.containsKey('FLUTTER_TEST')) return;
-
-  // 2. Continuous smart adaptive polling (1.5s tick-by-tick during market hours)
-  while (true) {
+  () async {
+    final localCache = <String, Quote>{};
     try {
-      final holdings = await repo.getHoldings();
-      final symbols = holdings.map((h) => h.yahooSymbol).toSet().toList();
-
-      if (symbols.isNotEmpty) {
-        final symbolTokens = <String, String>{};
-        for (final s in symbols) {
-          final inst = await repo.getInstrument(s);
-          if (inst?.angelToken != null) {
-            symbolTokens[s] = inst!.angelToken!;
-          }
-        }
-
-        final freshQuotes =
-            await priceService.fetchQuotes(symbols, symbolTokens: symbolTokens);
-        if (freshQuotes.isNotEmpty) {
-          localCache.addAll(freshQuotes);
-          // Persist to SQLite cache asynchronously so we don't delay the live UI yield
-          repo.saveQuotes(freshQuotes.values);
-          yield Map.of(localCache);
-        }
+      // 1. Instantly yield cached quotes from SQLite for immediate cold boot rendering
+      localCache.addAll(await repo.getCachedQuotes());
+      if (!disposed && !controller.isClosed) {
+        controller.add(Map.of(localCache));
       }
-    } catch (_) {
-      // Retain existing cache on network failure
+    } catch (e, st) {
+      if (!disposed && !controller.isClosed) {
+        controller.addError(e, st);
+      }
+      if (Platform.environment.containsKey('FLUTTER_TEST')) {
+        if (!controller.isClosed) await controller.close();
+        return;
+      }
     }
 
-    final delay = MarketCalendar.getRecommendedPollingInterval();
-    await Future.delayed(delay);
-  }
+    // If running inside Flutter unit/widget tests, don't enter infinite polling/WS loop
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      if (!controller.isClosed) await controller.close();
+      return;
+    }
+
+    // 2. Real-time sub-second WebSocket tick merge for instantaneous movement
+    wsSub = CentralServerClient.instance.liveQuotesStream.listen((ticks) {
+      if (disposed || controller.isClosed || ticks.isEmpty) return;
+      bool updated = false;
+      for (final entry in ticks.entries) {
+        final clean = entry.key
+            .replaceAll('.NS', '')
+            .replaceAll('.BO', '')
+            .replaceAll('.US', '')
+            .trim()
+            .toUpperCase();
+        localCache[entry.key] = entry.value;
+        if (clean.isNotEmpty) {
+          localCache[clean] = entry.value;
+          localCache['$clean.NS'] = entry.value;
+          localCache['$clean.BO'] = entry.value;
+        }
+        updated = true;
+      }
+      if (updated && !controller.isClosed) {
+        controller.add(Map.of(localCache));
+      }
+    });
+
+    // 3. Continuous smart adaptive polling alongside WS stream
+    while (!disposed) {
+      try {
+        final holdings = await repo.getHoldings();
+        final symbols = holdings.map((h) => h.yahooSymbol).toSet().toList();
+
+        if (symbols.isNotEmpty) {
+          final symbolTokens = <String, String>{};
+          for (final s in symbols) {
+            final inst = await repo.getInstrument(s);
+            if (inst?.angelToken != null) {
+              symbolTokens[s] = inst!.angelToken!;
+            }
+          }
+
+          final freshQuotes =
+              await priceService.fetchQuotes(symbols, symbolTokens: symbolTokens);
+          if (freshQuotes.isNotEmpty && !disposed && !controller.isClosed) {
+            localCache.addAll(freshQuotes);
+            repo.saveQuotes(freshQuotes.values);
+            controller.add(Map.of(localCache));
+          }
+        }
+      } catch (_) {
+        // Retain existing cache on network failure
+      }
+
+      final delay = MarketCalendar.getRecommendedPollingInterval();
+      await Future.delayed(delay);
+    }
+  }();
+
+  return controller.stream;
 });
 
 // High-Level Portfolio Summary Metrics (with MTF metrics)

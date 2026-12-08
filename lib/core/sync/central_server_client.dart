@@ -123,6 +123,9 @@ class CentralServerClient {
   Timer? _wsReconnectTimer;
   final StreamController<Map<String, dynamic>> _triggeredStream =
       StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Map<String, Quote>> _liveQuotesStream =
+      StreamController<Map<String, Quote>>.broadcast();
+  final Map<String, Quote> latestWsQuotes = {};
 
   bool get isEnabled => _enabled && _serverUrl.isNotEmpty;
   String get serverUrl => _serverUrl;
@@ -137,6 +140,7 @@ class CentralServerClient {
   String get syncOwnerId => isLoggedIn ? 'user_${_authSession!.userId}' : _deviceId;
   bool get isWsConnected => _ws != null;
   Stream<Map<String, dynamic>> get triggeredAlertsStream => _triggeredStream.stream;
+  Stream<Map<String, Quote>> get liveQuotesStream => _liveQuotesStream.stream;
 
   Future<void> ensureLoaded() async {
     if (_loaded) return;
@@ -447,6 +451,28 @@ class CentralServerClient {
     }
   }
 
+  Quote? _parseQuoteFromMap(String symbol, Map v) {
+    final ltp = (v['ltp'] as num?)?.toDouble() ?? 0.0;
+    if (ltp <= 0) return null;
+    var prev = (v['prev_close'] as num?)?.toDouble() ?? ltp;
+    final chgPct = (v['change_pct'] as num?)?.toDouble();
+    if ((prev <= 0 || (prev == ltp && chgPct != null && chgPct != 0)) &&
+        chgPct != null &&
+        chgPct > -99.0) {
+      prev = ltp / (1.0 + chgPct / 100.0);
+    }
+    return Quote(
+      symbol: symbol,
+      ltp: ltp,
+      prevClose: prev,
+      open: (v['open'] as num?)?.toDouble(),
+      dayHigh: (v['day_high'] as num?)?.toDouble(),
+      dayLow: (v['day_low'] as num?)?.toDouble(),
+      volume: (v['volume'] as num?)?.toInt(),
+      fetchedAt: DateTime.now(),
+    );
+  }
+
   Future<Map<String, Quote>> fetchQuotes(
     List<String> symbols, {
     Map<String, String>? symbolTokens,
@@ -478,26 +504,8 @@ class CentralServerClient {
           final out = <String, Quote>{};
           rawMap.forEach((k, v) {
             if (v is Map) {
-              final ltp = (v['ltp'] as num?)?.toDouble() ?? 0.0;
-              if (ltp > 0) {
-                var prev = (v['prev_close'] as num?)?.toDouble() ?? ltp;
-                final chgPct = (v['change_pct'] as num?)?.toDouble();
-                if ((prev <= 0 || (prev == ltp && chgPct != null && chgPct != 0)) &&
-                    chgPct != null &&
-                    chgPct > -99.0) {
-                  prev = ltp / (1.0 + chgPct / 100.0);
-                }
-                out[k.toString()] = Quote(
-                  symbol: k.toString(),
-                  ltp: ltp,
-                  prevClose: prev,
-                  open: (v['open'] as num?)?.toDouble(),
-                  dayHigh: (v['day_high'] as num?)?.toDouble(),
-                  dayLow: (v['day_low'] as num?)?.toDouble(),
-                  volume: (v['volume'] as num?)?.toInt(),
-                  fetchedAt: DateTime.now(),
-                );
-              }
+              final q = _parseQuoteFromMap(k.toString(), v);
+              if (q != null) out[k.toString()] = q;
             }
           });
           return out;
@@ -721,7 +729,25 @@ class CentralServerClient {
         (raw) {
           try {
             final msg = jsonDecode(raw.toString());
-            if (msg is Map && msg['type'] == 'alert_triggered' && msg['data'] is Map) {
+            if (msg is Map && msg['type'] == 'quote_ticks' && msg['quotes'] is Map) {
+              final batch = <String, Quote>{};
+              (msg['quotes'] as Map).forEach((k, v) {
+                if (v is Map) {
+                  final sym = k.toString();
+                  final q = _parseQuoteFromMap(sym, v);
+                  if (q != null) {
+                    batch[sym] = q;
+                    latestWsQuotes[sym] = q;
+                    final clean = sym.replaceAll('.NS', '').replaceAll('.BO', '').replaceAll('.US', '').trim().toUpperCase();
+                    batch[clean] = q;
+                    latestWsQuotes[clean] = q;
+                  }
+                }
+              });
+              if (batch.isNotEmpty) {
+                _liveQuotesStream.add(batch);
+              }
+            } else if (msg is Map && msg['type'] == 'alert_triggered' && msg['data'] is Map) {
               final data = Map<String, dynamic>.from(msg['data'] as Map);
               _triggeredStream.add(data);
               showSystemNotification(
