@@ -1708,9 +1708,20 @@ void main() {
     expect(find.text('Positions (0)'), findsOneWidget);
     expect(find.text('Demo Virtual (₹)'), findsOneWidget);
 
-    // Switch back to Algo -> Watchlist: no Portfolio card, no Fully Auto switch, 2-row ON/OFF toggle without (Default)
+    // Switch back to Algo -> Analytics: Win Rate, Realized P&L (₹), and Realized P&L ($) all in one row
     await tester.tap(find.text('Algo Trading'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Analytics'));
+    await tester.pumpAndSettle();
+    final winPos = tester.getTopLeft(find.text('Win Rate'));
+    final inrRelPos = tester.getTopLeft(find.text('Realized P&L (₹)'));
+    final usdRelPos = tester.getTopLeft(find.text(r'Realized P&L ($)'));
+    expect((winPos.dy - inrRelPos.dy).abs(), lessThan(2.0));
+    expect((inrRelPos.dy - usdRelPos.dy).abs(), lessThan(2.0));
+    expect(winPos.dx, lessThan(inrRelPos.dx));
+    expect(inrRelPos.dx, lessThan(usdRelPos.dx));
+
+    // Switch to Watchlist: no Portfolio card, no Fully Auto switch, 2-row ON/OFF toggle without (Default), new Create Algo Rule button
     await tester.tap(find.text('Watchlist (1)'));
     await tester.pumpAndSettle();
     expect(find.text('Algo Virtual (₹)'), findsNothing);
@@ -1720,7 +1731,20 @@ void main() {
     expect(find.text('OFF: Keeps each buy separate.'), findsOneWidget);
     expect(find.textContaining('(Default)'), findsNothing);
     expect(find.byType(Checkbox), findsNothing);
+    expect(find.text('Add Stock to Algo Watchlist'), findsNothing);
+    expect(find.text('Create Algo Rule'), findsOneWidget);
+    expect(find.byIcon(Icons.bolt_rounded), findsOneWidget);
     expect(find.text('RELIANCE (10 Qty)'), findsOneWidget);
+
+    // Open Create Algo Rule sheet -> verify Profit Target (%) defaults to 3.0 and Stop Loss (%) defaults to 1.0
+    await tester.tap(find.text('Create Algo Rule'));
+    await tester.pumpAndSettle();
+    expect(find.text('Profit Target (%)'), findsOneWidget);
+    expect(find.text('Stop Loss (%)'), findsOneWidget);
+    expect(find.text('3.0'), findsOneWidget);
+    expect(find.text('1.0'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
 
     await algo.deleteAlgoRule('algo_rel_1');
     await algo.resetAlgoAccount();

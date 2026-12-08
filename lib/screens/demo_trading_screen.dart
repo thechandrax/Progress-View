@@ -2690,9 +2690,9 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                     padding: const EdgeInsets.symmetric(vertical: 11),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),
-                  icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                  icon: const Icon(Icons.bolt_rounded, size: 19),
                   label: const Text(
-                    'Add Stock to Algo Watchlist',
+                    'Create Algo Rule',
                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                   ),
                   onPressed: () => _showAddOrEditAlgoRuleSheet(),
@@ -2715,12 +2715,12 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                 Icon(Icons.auto_mode_rounded, size: 34, color: Color(0xFF0D9488)),
                 SizedBox(height: 8),
                 Text(
-                  'No Algo Watchlist Stocks Yet',
+                  'No Algo Watchlist Rules Yet',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
                 ),
                 SizedBox(height: 4),
                 Text(
-                  'Add a stock with a Buy Alert & Sell Condition (Sell Alert, Profit Target %, or Stop Loss %). Algo automatically buys & sells using Algo Virtual Capital.',
+                  'Add a stock or group with a Buy Alert & Sell Condition (Sell Alert, Profit Target (%), or Stop Loss (%)). Algo automatically buys & sells using Algo Virtual Capital.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                 ),
@@ -2964,10 +2964,14 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
       text: existing?.buyAmount != null ? existing!.buyAmount!.toStringAsFixed(0) : '100',
     );
     final tpCtrl = TextEditingController(
-      text: existing?.targetProfitPct != null ? existing!.targetProfitPct!.toStringAsFixed(1) : '',
+      text: existing != null
+          ? (existing.targetProfitPct != null ? existing.targetProfitPct!.toStringAsFixed(1) : '')
+          : '3.0',
     );
     final slCtrl = TextEditingController(
-      text: existing?.stopLossPct != null ? existing!.stopLossPct!.toStringAsFixed(1) : '',
+      text: existing != null
+          ? (existing.stopLossPct != null ? existing.stopLossPct!.toStringAsFixed(1) : '')
+          : '1.0',
     );
     String? buyAlertId = existing?.buyAlertId;
     String? sellAlertId = existing?.sellAlertId;
@@ -3295,8 +3299,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                             controller: tpCtrl,
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             decoration: InputDecoration(
-                              labelText: 'Profit Target %',
-                              hintText: '5.0',
+                              labelText: 'Profit Target (%)',
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                             ),
                           ),
@@ -3307,8 +3310,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                             controller: slCtrl,
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             decoration: InputDecoration(
-                              labelText: 'Stop Loss %',
-                              hintText: '2.0',
+                              labelText: 'Stop Loss (%)',
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                             ),
                           ),
@@ -3423,36 +3425,39 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
         ),
         const SizedBox(height: 10),
 
-        Row(
-          children: [
-            Expanded(
-              child: _buildMetricTile(
-                title: 'Win Rate',
-                value: '${summary.winRatePercent.toStringAsFixed(1)}%',
-                color: summary.winRatePercent >= 50 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-                subtitle: '${summary.winTradesCount}W / ${summary.lossTradesCount}L',
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _buildMetricTile(
+                  title: 'Win Rate',
+                  value: '${summary.winRatePercent.toStringAsFixed(1)}%',
+                  color: summary.winRatePercent >= 50 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                  subtitle: '${summary.winTradesCount}W / ${summary.lossTradesCount}L',
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _buildMetricTile(
-                title: 'Realized P&L (₹)',
-                value: '${summary.totalRealizedPnl >= 0 ? '+' : ''}${formatInr(summary.totalRealizedPnl)}',
-                color: summary.totalRealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-                subtitle: '${summary.closedTradesCount} Closed Trades',
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildMetricTile(
+                  title: 'Realized P&L (₹)',
+                  value: '${summary.totalRealizedPnl >= 0 ? '+' : ''}${formatInr(summary.totalRealizedPnl)}',
+                  color: summary.totalRealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                  subtitle: '${summary.closedTradesCount} Closed Trades',
+                ),
               ),
-            ),
-          ],
-        ),
-        if (summary.usdRealizedPnl != 0 || summary.hasUsdActivity) ...[
-          const SizedBox(height: 10),
-          _buildMetricTile(
-            title: 'Realized P&L (\$)',
-            value: '${summary.usdRealizedPnl >= 0 ? '+' : ''}${formatUsd(summary.usdRealizedPnl)}',
-            color: summary.usdRealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-            subtitle: 'Avail: ${formatUsd(summary.usdAvailableCash)}',
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildMetricTile(
+                  title: 'Realized P&L (\$)',
+                  value: '${summary.usdRealizedPnl >= 0 ? '+' : ''}${formatUsd(summary.usdRealizedPnl)}',
+                  color: summary.usdRealizedPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                  subtitle: 'Avail: ${formatUsd(summary.usdAvailableCash)}',
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
         const SizedBox(height: 16),
 
         // Closed Trades History
@@ -3574,7 +3579,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
     required String subtitle,
   }) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
@@ -3582,12 +3587,31 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(title, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+          ),
           const SizedBox(height: 4),
-          Text(value, style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold, color: color)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold, color: color),
+            ),
+          ),
           const SizedBox(height: 3),
-          Text(subtitle, style: TextStyle(fontSize: 10, color: Colors.grey.shade500)),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 9.5, color: Colors.grey.shade500),
+          ),
         ],
       ),
     );
