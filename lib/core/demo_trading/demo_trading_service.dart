@@ -169,9 +169,12 @@ class DemoTradingService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<int> squareOffAllPositions() async {
+  Future<int> squareOffAllPositions({bool onlyOpenMarkets = false, DateTime? nowUtc}) async {
     await ensureLoaded();
-    final count = _ledger.squareOffAllPositionsSync();
+    final count = _ledger.squareOffAllPositionsSync(
+      onlyOpenMarkets: onlyOpenMarkets,
+      nowUtc: nowUtc,
+    );
     if (count > 0) {
       await _persistState();
       notifyListeners();

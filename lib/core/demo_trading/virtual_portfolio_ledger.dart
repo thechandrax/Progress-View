@@ -87,10 +87,80 @@ class VirtualPortfolioLedger {
   bool averageSameStock = false; // Default OFF: separate position cards unless enabled
   bool isLoaded = false;
 
+  @visibleForTesting
+  static DateTime? debugNowUtc;
+
   static bool isUsdSymbol(String symbol, {String? currency}) {
     if (currency?.toUpperCase() == 'USD') return true;
     return HybridIndianPriceService.isCryptoSymbol(symbol) ||
         HybridIndianPriceService.isUsSymbol(symbol);
+  }
+
+  static bool _isUsDst(DateTime utc) {
+    final m = utc.month;
+    if (m < 3 || m > 11) return false;
+    if (m > 3 && m < 11) return true;
+    // 2nd Sunday of March
+    if (m == 3) {
+      final firstDayWeekday = DateTime.utc(utc.year, 3, 1).weekday; // 1=Mon..7=Sun
+      final firstSunday = 1 + ((7 - firstDayWeekday) % 7);
+      final secondSunday = firstSunday + 7;
+      return utc.day > secondSunday || (utc.day == secondSunday && utc.hour >= 7);
+    }
+    // 1st Sunday of November
+    final firstDayWeekday = DateTime.utc(utc.year, 11, 1).weekday;
+    final firstSunday = 1 + ((7 - firstDayWeekday) % 7);
+    return utc.day < firstSunday || (utc.day == firstSunday && utc.hour < 6);
+  }
+
+  /// Market hours guard:
+  /// - Crypto: open 24/7
+  /// - US stocks: Mon–Fri 9:30 AM – 4:00 PM US Eastern Time
+  /// - India NSE/BSE/F&O: Mon–Fri 9:15 AM – 3:30 PM IST (UTC+5:30)
+  static bool isMarketOpenForSymbol(
+    String symbol, {
+    String? exchange,
+    DateTime? nowUtc,
+  }) {
+    final clean = symbol.trim().toUpperCase();
+    final ex = (exchange ?? '').trim().toUpperCase();
+    if (ex == 'CRYPTO' || HybridIndianPriceService.isCryptoSymbol(clean)) {
+      return true;
+    }
+    final refUtc = (nowUtc ?? debugNowUtc ?? DateTime.now().toUtc()).toUtc();
+    if (ex == 'US' || HybridIndianPriceService.isUsSymbol(clean)) {
+      final offsetHours = _isUsDst(refUtc) ? -4 : -5;
+      final et = refUtc.add(Duration(hours: offsetHours));
+      if (et.weekday >= DateTime.saturday) return false;
+      final mins = et.hour * 60 + et.minute;
+      return mins >= (9 * 60 + 30) && mins <= (16 * 60);
+    }
+    final ist = refUtc.add(const Duration(hours: 5, minutes: 30));
+    if (ist.weekday >= DateTime.saturday) return false;
+    final mins = ist.hour * 60 + ist.minute;
+    return mins >= (9 * 60 + 15) && mins <= (15 * 60 + 30);
+  }
+
+  static bool isMarketOpenForPosition(DemoTrade trade, {DateTime? nowUtc}) {
+    return isMarketOpenForSymbol(
+      trade.symbol,
+      exchange: HybridIndianPriceService.isCryptoSymbol(trade.symbol)
+          ? 'CRYPTO'
+          : (HybridIndianPriceService.isUsSymbol(trade.symbol) ? 'US' : 'NSE'),
+      nowUtc: nowUtc,
+    );
+  }
+
+  static String marketHoursDescription(String symbol, {String? exchange}) {
+    final clean = symbol.trim().toUpperCase();
+    final ex = (exchange ?? '').trim().toUpperCase();
+    if (ex == 'CRYPTO' || HybridIndianPriceService.isCryptoSymbol(clean)) {
+      return 'Crypto Market: Open 24/7';
+    }
+    if (ex == 'US' || HybridIndianPriceService.isUsSymbol(clean)) {
+      return 'US Market Hours: Mon–Fri, 9:30 AM – 4:00 PM ET';
+    }
+    return 'NSE/F&O Market Hours: Mon–Fri, 9:15 AM – 3:30 PM IST';
   }
 
   void loadFromPrefs(SharedPreferences prefs) {
@@ -528,14 +598,23 @@ class VirtualPortfolioLedger {
     return true;
   }
 
-  int squareOffAllPositionsSync({String? closeNote}) {
-    final count = openPositions.length;
-    if (count == 0) return 0;
+  int squareOffAllPositionsSync({
+    String? closeNote,
+    bool onlyOpenMarkets = false,
+    DateTime? nowUtc,
+  }) {
+    if (openPositions.isEmpty) return 0;
     final openCopy = List<DemoTrade>.from(openPositions);
+    int closedCount = 0;
     for (final trade in openCopy) {
-      squareOffPositionSync(trade.id, closeNote: closeNote);
+      if (onlyOpenMarkets && !isMarketOpenForPosition(trade, nowUtc: nowUtc)) {
+        continue;
+      }
+      if (squareOffPositionSync(trade.id, closeNote: closeNote)) {
+        closedCount++;
+      }
     }
-    return count;
+    return closedCount;
   }
 
   void setInitialCapitalSync(double newCapital) {

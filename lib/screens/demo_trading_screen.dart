@@ -576,8 +576,66 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
     );
   }
 
+  void _showMarketClosedDialog({
+    required String title,
+    required String message,
+  }) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            const Icon(Icons.schedule_rounded, color: Color(0xFFD97706), size: 24),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          message,
+          style: const TextStyle(fontSize: 13.5, color: Color(0xFF475569), height: 1.45),
+        ),
+        actions: [
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF0D9488),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('OK', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showSquareOffAllConfirmation({required bool isAlgo}) {
-    final openLen = isAlgo ? _algoService.openPositions.length : _service.openPositions.length;
+    final positions = isAlgo ? _algoService.openPositions : _service.openPositions;
+    final openLen = positions.length;
+    if (openLen == 0) return;
+
+    final openMarketTrades = positions.where(VirtualPortfolioLedger.isMarketOpenForPosition).toList();
+    final closedMarketTrades = positions.where((t) => !VirtualPortfolioLedger.isMarketOpenForPosition(t)).toList();
+
+    if (openMarketTrades.isEmpty) {
+      final firstClosed = closedMarketTrades.first;
+      _showMarketClosedDialog(
+        title: 'Market Closed',
+        message:
+            'Square Off is not possible right now because the market is closed for all $openLen active ${isAlgo ? 'Algo' : 'Demo'} position(s).\n\n${VirtualPortfolioLedger.marketHoursDescription(firstClosed.symbol)}\n\nPlease try again when the market opens.',
+      );
+      return;
+    }
+
+    final bodyMsg = closedMarketTrades.isEmpty
+        ? 'Close all $openLen active ${isAlgo ? 'Algo' : 'Demo'} positions at current market prices and realize P&L into available capital?'
+        : 'Close ${openMarketTrades.length} position(s) in open markets now?\n\nNote: ${closedMarketTrades.length} position(s) will remain open because their market is currently closed.';
+
     showDialog(
       context: context,
       builder: (ctx) => Dialog(
@@ -616,7 +674,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Close all $openLen active ${isAlgo ? 'Algo' : 'Demo'} positions at current market prices and realize P&L into available capital?',
+                    bodyMsg,
                     style: const TextStyle(fontSize: 14, color: Color(0xFF334155), height: 1.4),
                   ),
                   const SizedBox(height: 18),
@@ -635,8 +693,8 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                         ),
                         onPressed: () async {
                           final count = isAlgo
-                              ? await _algoService.squareOffAllPositions()
-                              : await _service.squareOffAllPositions();
+                              ? await _algoService.squareOffAllPositions(onlyOpenMarkets: true)
+                              : await _service.squareOffAllPositions(onlyOpenMarkets: true);
                           if (mounted) {
                             Navigator.pop(ctx);
                             ScaffoldMessenger.of(context).showSnackBar(
@@ -2618,7 +2676,9 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                       ),
                       FilledButton(
                         style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFFEF4444),
+                          backgroundColor: VirtualPortfolioLedger.isMarketOpenForPosition(trade)
+                              ? const Color(0xFFEF4444)
+                              : const Color(0xFF94A3B8),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                         ),
@@ -2883,7 +2943,7 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                 side: const BorderSide(color: Color(0xFFE2E8F0)),
               ),
               child: Padding(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -2892,15 +2952,15 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                         if (r.isGroupRule)
                           (r.groupSymbols.isNotEmpty
                               ? SizedBox(
-                                  width: r.groupSymbols.length > 1 ? 42 : 34,
-                                  height: 34,
+                                  width: r.groupSymbols.length > 1 ? 44 : 36,
+                                  height: 36,
                                   child: Stack(
                                     children: [
                                       StockLogoAvatar(
                                         symbol: r.groupSymbols.first,
                                         exchange: r.exchange,
-                                        size: 32,
-                                        fontSize: 10,
+                                        size: 34,
+                                        fontSize: 10.5,
                                       ),
                                       if (r.groupSymbols.length > 1)
                                         Positioned(
@@ -2917,11 +2977,11 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                                   ),
                                 )
                               : Container(
-                                  width: 32,
-                                  height: 32,
+                                  width: 34,
+                                  height: 34,
                                   decoration: BoxDecoration(
                                     color: const Color(0xFFCCFBF1),
-                                    borderRadius: BorderRadius.circular(16),
+                                    borderRadius: BorderRadius.circular(17),
                                   ),
                                   child: const Icon(Icons.candlestick_chart_rounded, size: 18, color: Color(0xFF0D9488)),
                                 ))
@@ -2929,91 +2989,120 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
                           StockLogoAvatar(
                             symbol: r.symbol,
                             exchange: r.exchange,
-                            size: 32,
+                            size: 34,
                           ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                          child: Row(
                             children: [
-                              Row(
-                                children: [
-                                  if (r.isGroupRule) ...[
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.5),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFEEF2FF),
-                                        borderRadius: BorderRadius.circular(4),
-                                        border: Border.all(color: const Color(0xFFC7D2FE)),
-                                      ),
-                                      child: Text(
-                                        'GROUP (${r.groupSymbols.length})',
-                                        style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFF4338CA)),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                  ] else ...[
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                                      decoration: BoxDecoration(
-                                        color: r.isUsdMarket ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Text(
-                                        r.exchange,
-                                        style: TextStyle(
-                                          fontSize: 9,
-                                          fontWeight: FontWeight.bold,
-                                          color: r.isUsdMarket ? const Color(0xFFB45309) : const Color(0xFF047857),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                  ],
-                                  Expanded(
-                                    child: Text(
-                                      r.isGroupRule ? (r.groupName ?? 'Stock Group') : r.symbol,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
+                              if (r.isGroupRule) ...[
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEEF2FF),
+                                    borderRadius: BorderRadius.circular(5),
+                                    border: Border.all(color: const Color(0xFFC7D2FE)),
+                                  ),
+                                  child: Text(
+                                    'GROUP (${r.groupSymbols.length})',
+                                    style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFF4338CA)),
+                                  ),
+                                ),
+                                const SizedBox(width: 7),
+                              ] else ...[
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2.5),
+                                  decoration: BoxDecoration(
+                                    color: r.isUsdMarket ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
+                                    borderRadius: BorderRadius.circular(5),
+                                  ),
+                                  child: Text(
+                                    r.exchange,
+                                    style: TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.bold,
+                                      color: r.isUsdMarket ? const Color(0xFFB45309) : const Color(0xFF047857),
                                     ),
                                   ),
-                                ],
-                              ),
-                              const SizedBox(height: 3),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 2,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFF0FDFA),
-                                      borderRadius: BorderRadius.circular(4),
-                                      border: Border.all(color: const Color(0xFF99F6E4)),
-                                    ),
-                                    child: Text(
-                                      sizingText,
-                                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
-                                    ),
-                                  ),
-                                  Text(
-                                    'Buys: ${r.totalBuys} • Sells: ${r.totalSells}',
-                                    style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                                  ),
-                                ],
+                                ),
+                                const SizedBox(width: 7),
+                              ],
+                              Expanded(
+                                child: Text(
+                                  r.isGroupRule ? (r.groupName ?? 'Stock Group') : r.symbol,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                                ),
                               ),
                             ],
                           ),
                         ),
+                        const SizedBox(width: 6),
                         BoldToggleSwitch(
                           value: r.enabled,
                           onChanged: (v) => _algoService.toggleAlgoRule(r.id, v),
                         ),
                       ],
                     ),
-                    const Divider(height: 14),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF0FDFA),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(color: const Color(0xFF99F6E4)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.layers_outlined, size: 12.5, color: Color(0xFF0F766E)),
+                              const SizedBox(width: 5),
+                              Text(
+                                sizingText,
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFECFDF5),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(color: const Color(0xFFA7F3D0)),
+                          ),
+                          child: Text(
+                            'Buys: ${r.totalBuys}',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF047857)),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: r.totalSells > 0 ? const Color(0xFFFEF2F2) : const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(
+                              color: r.totalSells > 0 ? const Color(0xFFFECACA) : const Color(0xFFE2E8F0),
+                            ),
+                          ),
+                          child: Text(
+                            'Sells: ${r.totalSells}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: r.totalSells > 0 ? const Color(0xFFB91C1C) : const Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 18),
                     _buildAlgoConditionBlock(
                       tagLabel: 'AUTO BUY',
                       tagBg: const Color(0xFFDCFCE7),
@@ -3659,6 +3748,15 @@ class _DemoTradingScreenState extends ConsumerState<DemoTradingScreen>
   }
 
   Future<void> _confirmSquareOffPosition(DemoTrade trade, {required bool isAlgo}) async {
+    if (!VirtualPortfolioLedger.isMarketOpenForPosition(trade)) {
+      _showMarketClosedDialog(
+        title: 'Market Closed',
+        message:
+            '${trade.displayName} cannot be exited right now because the market is closed.\n\n${VirtualPortfolioLedger.marketHoursDescription(trade.symbol)}\n\nYou can exit / square off once the market opens.',
+      );
+      return;
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(

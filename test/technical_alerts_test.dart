@@ -6,6 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:stock_tracker/app.dart';
 import 'package:stock_tracker/core/demo_trading/algo_trading_service.dart';
 import 'package:stock_tracker/core/demo_trading/demo_trading_service.dart';
+import 'package:stock_tracker/core/demo_trading/virtual_portfolio_ledger.dart';
 import 'package:stock_tracker/core/indicators/technical_indicators.dart';
 import 'package:stock_tracker/core/journal/trade_journal_service.dart';
 import 'package:stock_tracker/core/notifications/technical_alert_service.dart';
@@ -16,6 +17,7 @@ import 'package:stock_tracker/models/demo_trade.dart';
 import 'package:stock_tracker/models/holding_summary.dart';
 import 'package:stock_tracker/models/quote.dart';
 import 'package:stock_tracker/models/technical_alert.dart';
+import 'package:stock_tracker/screens/add_transaction_screen.dart';
 import 'package:stock_tracker/screens/alerts_screen.dart';
 import 'package:stock_tracker/screens/cloud_account_screen.dart';
 import 'package:stock_tracker/screens/demo_trading_screen.dart';
@@ -1756,6 +1758,8 @@ void main() {
     expect(find.byIcon(Icons.bolt_rounded), findsOneWidget);
     expect(find.text('RELIANCE'), findsWidgets);
     expect(find.text('Order: 10 Qty'), findsOneWidget);
+    expect(find.text('Buys: 4'), findsOneWidget);
+    expect(find.text('Sells: 2'), findsOneWidget);
     expect(find.text('C-1'), findsWidgets);
 
     // Open Create Algo Rule sheet -> verify Profit Target (%) defaults to 3.0 and Stop Loss (%) defaults to 1.0
@@ -1959,5 +1963,104 @@ void main() {
       HybridIndianPriceService.lookupCompanyName('AAPL'),
       'Apple Inc.',
     );
+  });
+
+  testWidgets('Exit & Square Off block closed markets and AddTransaction enforces CAPITAL Symbol input', (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    // Set market clock to Monday 2026-12-07 17:09 IST (11:39 UTC) -> NSE closed, Crypto open
+    VirtualPortfolioLedger.debugNowUtc = DateTime.utc(2026, 12, 7, 11, 39);
+    try {
+      expect(VirtualPortfolioLedger.isMarketOpenForSymbol('CDSL', exchange: 'NSE'), isFalse);
+      expect(VirtualPortfolioLedger.isMarketOpenForSymbol('BTCUSDT', exchange: 'CRYPTO'), isTrue);
+      // Monday 11:00 IST (05:30 UTC) -> NSE open
+      expect(
+        VirtualPortfolioLedger.isMarketOpenForSymbol(
+          'CDSL',
+          exchange: 'NSE',
+          nowUtc: DateTime.utc(2026, 12, 7, 5, 30),
+        ),
+        isTrue,
+      );
+
+      final algo = AlgoTradingService.instance;
+      await algo.resetAlgoAccount();
+      await algo.setAlgoAutoTradeEnabled(true);
+      await algo.upsertAlgoRule(
+        DemoAlgoRule(
+          id: 'algo_cdsl_mkt',
+          symbol: 'CDSL',
+          qty: 50,
+          buyAlertId: 'buy_cdsl_1',
+          buyAlertLabel: 'CDSL RSI < 30',
+          createdAt: DateTime(2026, 12, 7, 10, 0),
+        ),
+      );
+      await algo.processTriggeredAlertLogs([
+        AlertTriggerLog(
+          id: 'cdsl_log_1',
+          alertId: 'buy_cdsl_1',
+          symbol: 'CDSL',
+          title: 'Alert on CDSL at 1412.00',
+          message: 'RSI 3M < 30',
+          timeframe: '3m',
+          triggeredValue: 28.0,
+          triggeredAt: DateTime(2026, 12, 7, 10, 5),
+        ),
+      ]);
+      expect(algo.openPositions.length, 1);
+
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(home: DemoTradingScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // At 17:09 IST (NSE closed), tapping Exit or Square Off All shows Market Closed and keeps position open
+      await tester.tap(find.text('Exit'));
+      await tester.pumpAndSettle();
+      expect(find.text('Market Closed'), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(algo.openPositions.length, 1);
+
+      await tester.tap(find.text('Square Off All'));
+      await tester.pumpAndSettle();
+      expect(find.text('Market Closed'), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(algo.openPositions.length, 1);
+
+      // When NSE market is open (11:00 IST), Exit shows confirmation dialog
+      VirtualPortfolioLedger.debugNowUtc = DateTime.utc(2026, 12, 7, 5, 30);
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(home: DemoTradingScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Exit'));
+      await tester.pumpAndSettle();
+      expect(find.text('Exit Position?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await algo.deleteAlgoRule('algo_cdsl_mkt');
+      await algo.resetAlgoAccount();
+
+      // AddTransactionScreen forces CAPITAL letters in Symbol field
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(home: AddTransactionScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final symField = find.widgetWithText(TextFormField, 'Symbol');
+      expect(symField, findsOneWidget);
+      await tester.enterText(symField, 'cdsl');
+      await tester.pump();
+      expect(find.text('CDSL'), findsOneWidget);
+    } finally {
+      VirtualPortfolioLedger.debugNowUtc = null;
+    }
   });
 }

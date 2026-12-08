@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/analytics/charge_calculator.dart';
 import '../core/analytics/dynamic_mtf_service.dart';
@@ -697,6 +698,11 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                   child: TextFormField(
                     controller: _symbolCtrl,
                     textCapitalization: TextCapitalization.characters,
+                    inputFormatters: [
+                      TextInputFormatter.withFunction(
+                        (_, newValue) => newValue.copyWith(text: newValue.text.toUpperCase()),
+                      ),
+                    ],
                     decoration: InputDecoration(
                       labelText: 'Symbol',
                       border: const OutlineInputBorder(),

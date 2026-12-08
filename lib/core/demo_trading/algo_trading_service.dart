@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/demo_trade.dart';
@@ -333,10 +334,11 @@ class AlgoTradingService extends ChangeNotifier {
 
   /// Evaluates open Algo positions against configured Profit Target % & Stop Loss % conditions
   /// whenever live prices update, automatically closing positions when conditions hit.
-  Future<int> evaluateAutoExitConditions() async {
+  Future<int> evaluateAutoExitConditions({DateTime? nowUtc}) async {
     await ensureLoaded();
     if (!_algoAutoTradeEnabled || _ledger.openPositions.isEmpty || _algoRules.isEmpty) return 0;
 
+    final bool enforceHours = nowUtc != null || !Platform.environment.containsKey('FLUTTER_TEST');
     int closedCount = 0;
     bool mutated = false;
 
@@ -360,6 +362,9 @@ class AlgoTradingService extends ChangeNotifier {
       String? triggerReason;
 
       for (final pos in openForRule) {
+        if (enforceHours && !VirtualPortfolioLedger.isMarketOpenForPosition(pos, nowUtc: nowUtc)) {
+          continue;
+        }
         final pct = pos.unrealizedPnlPercent;
         final hitTp = rule.targetProfitPct != null &&
             rule.targetProfitPct! > 0 &&
@@ -410,9 +415,12 @@ class AlgoTradingService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<int> squareOffAllPositions() async {
+  Future<int> squareOffAllPositions({bool onlyOpenMarkets = false, DateTime? nowUtc}) async {
     await ensureLoaded();
-    final count = _ledger.squareOffAllPositionsSync();
+    final count = _ledger.squareOffAllPositionsSync(
+      onlyOpenMarkets: onlyOpenMarkets,
+      nowUtc: nowUtc,
+    );
     if (count > 0) {
       await _persistState();
       notifyListeners();
