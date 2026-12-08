@@ -94,7 +94,9 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
           }
         }
       });
-      _sessionRemovedSub = CentralServerClient.instance.sessionRemovedStream.listen((msg) {
+      _sessionRemovedSub = CentralServerClient.instance.sessionRemovedStream.listen((msg) async {
+        if (!mounted) return;
+        await ref.read(cloudBackupServiceProvider).clearAllLocalUserDataForSignOut();
         if (!mounted) return;
         _invalidateAllSyncedProviders();
         ScaffoldMessenger.of(context).showSnackBar(

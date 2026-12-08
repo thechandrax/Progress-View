@@ -189,6 +189,17 @@ class DemoTradingService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Resets all local Demo Trading state to fresh empty defaults on Cloud Sign Out.
+  Future<void> clearAllForSignOut() async {
+    await ensureLoaded();
+    _ledger.initialCapital = kDefaultCapital;
+    _ledger.initialUsdCapital = 10000.0;
+    _ledger.averageSameStock = false;
+    _ledger.resetAccountSync();
+    await _persistState();
+    notifyListeners();
+  }
+
   void updatePrices(Map<String, double> priceMap) {
     if (_ledger.updatePricesSync(priceMap)) {
       notifyListeners();

@@ -71,6 +71,16 @@ class PortfolioRepository {
     await LocalStorageSync.persistAll(db);
   }
 
+  /// Wipes all user accounts, transactions, and tax lots locally on Cloud Sign Out.
+  Future<void> clearAllUserPortfolioData() async {
+    final db = await _appDb.database;
+    await db.transaction((txn) async {
+      await txn.delete('tax_lots');
+      await txn.delete('transactions');
+      await txn.delete('accounts');
+    });
+  }
+
 
 
   // ==========================================

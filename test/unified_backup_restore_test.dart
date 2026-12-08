@@ -2,13 +2,16 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' hide Transaction;
+import 'package:stock_tracker/core/demo_trading/algo_trading_service.dart';
 import 'package:stock_tracker/core/demo_trading/demo_trading_service.dart';
+import 'package:stock_tracker/core/notifications/technical_alert_service.dart';
 import 'package:stock_tracker/core/sync/cloud_backup_service.dart';
 import 'package:stock_tracker/core/sync/local_storage_sync.dart';
 import 'package:stock_tracker/data/app_db.dart';
 import 'package:stock_tracker/data/portfolio_repository.dart';
 import 'package:stock_tracker/models/account.dart';
 import 'package:stock_tracker/models/demo_trade.dart';
+import 'package:stock_tracker/models/technical_alert.dart';
 import 'package:stock_tracker/models/transaction.dart';
 
 void main() {
@@ -168,6 +171,41 @@ void main() {
       // Signing in restores full data from Supabase Cloud snapshot
       final res = await syncService.restoreFromData(backupMap, source: 'Supabase Cloud', pushToCloud: false);
       expect(res.success, isTrue);
+      expect((await repo.getAccounts()).any((a) => a.name == 'Pre-Uninstall'), isTrue);
+
+      // Signing out clears ALL user data (accounts, averages, alerts, demo/algo) to fresh empty state
+      await AlgoTradingService.instance.upsertAlgoRule(
+        DemoAlgoRule(
+          id: 'r_signout',
+          symbol: 'TCS',
+          qty: 5,
+          createdAt: DateTime(2026, 12, 8),
+        ),
+      );
+      await TechnicalAlertService.instance.saveAlerts([
+        TechnicalAlertRule(
+          id: 'a_signout',
+          symbol: 'TCS',
+          type: TechnicalAlertType.price,
+          condition: AlertCondition.greaterThan,
+          targetValue: 4000,
+          createdAt: DateTime(2026, 12, 8),
+        ),
+      ]);
+      await syncService.clearAllLocalUserDataForSignOut();
+
+      expect(await repo.getAccounts(), isEmpty);
+      expect(await repo.getTransactions(), isEmpty);
+      expect(await LocalStorageSync.getSavedAverages(), isEmpty);
+      expect(DemoTradingService.instance.openPositions, isEmpty);
+      expect(AlgoTradingService.instance.algoRules, isEmpty);
+      expect(AlgoTradingService.instance.openPositions, isEmpty);
+      expect(await TechnicalAlertService.instance.getAlerts(), isEmpty);
+      expect(await TechnicalAlertService.instance.getGroups(), isEmpty);
+
+      // Re-login restores from cloud cleanly again
+      final reloginRes = await syncService.restoreFromData(backupMap, source: 'Supabase Cloud', pushToCloud: false);
+      expect(reloginRes.success, isTrue);
       expect((await repo.getAccounts()).any((a) => a.name == 'Pre-Uninstall'), isTrue);
     });
 

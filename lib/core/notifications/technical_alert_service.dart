@@ -296,6 +296,20 @@ class TechnicalAlertService {
     }
   }
 
+  /// Clears all local alert rules, groups, history, and display config on Cloud Sign Out (without touching server cloud state).
+  Future<void> clearAllForSignOut() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kAlertsKey);
+    await prefs.remove(_kGroupsKey);
+    await prefs.remove(_kHistoryKey);
+    await prefs.remove(_kHistoryClearedAtKey);
+    await prefs.remove(_kDisplayConfigKey);
+    _cachedDisplayConfig = const AlertDisplayConfig();
+    _slowCandleCache.clear();
+    unreadTriggerCount.value = 0;
+    await syncToNative(alerts: const [], pushToCloud: false);
+  }
+
   Future<bool> isBackgroundMonitorEnabled() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getBool(_kBgMonitorEnabledKey) ?? true;

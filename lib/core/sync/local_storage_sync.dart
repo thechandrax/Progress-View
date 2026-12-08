@@ -120,4 +120,12 @@ class LocalStorageSync {
     savedAveragesVersion.value++;
     notifyDataChanged();
   }
+
+  static Future<void> clearAllForSignOut() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kAccountsKey);
+    await prefs.remove(_kTransactionsKey);
+    await prefs.remove(_kSavedAveragesKey);
+    savedAveragesVersion.value++;
+  }
 }

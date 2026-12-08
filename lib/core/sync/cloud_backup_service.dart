@@ -242,6 +242,36 @@ class CloudBackupService {
     }
   }
 
+  /// Clears ALL user data locally on Sign Out so the phone behaves like a fresh empty install until login.
+  Future<void> clearAllLocalUserDataForSignOut() async {
+    LocalStorageSync.suppressSyncCallback = true;
+    try {
+      await _repo.clearAllUserPortfolioData();
+      await LocalStorageSync.clearAllForSignOut();
+      await DemoTradingService.instance.clearAllForSignOut();
+      await AlgoTradingService.instance.clearAllForSignOut();
+      await TechnicalAlertService.instance.clearAllForSignOut();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_kLocalBackupKey);
+      await prefs.remove(_kGoogleProfileKey);
+      await prefs.remove(_kLastSyncTimeKey);
+      await prefs.remove(_kNewsEnabledKey);
+      await prefs.remove(_kNewsWatchlistKey);
+      await prefs.remove(_kNewsWatchlistAllKey);
+      if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+        try {
+          await _systemChannel.invokeMethod('syncNewsWatchlist', {
+            'enabled': false,
+            'symbols': const <String>[],
+          });
+        } catch (_) {}
+      }
+      await CentralServerClient.instance.setLastCloudUpdatedAt(null);
+    } finally {
+      LocalStorageSync.suppressSyncCallback = false;
+    }
+  }
+
   /// Removes any legacy external JSON/PNG backup files & snapshot keys left from older builds.
   Future<void> purgeLegacyExternalBackups() async {
     try {

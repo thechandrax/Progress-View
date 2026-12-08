@@ -435,6 +435,20 @@ class AlgoTradingService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Clears all Algo Watchlist rules, positions, closed trades, and capital back to fresh defaults on Sign Out.
+  Future<void> clearAllForSignOut() async {
+    await ensureLoaded();
+    _algoRules.clear();
+    _processedAlertLogIds.clear();
+    _algoAutoTradeEnabled = true;
+    _ledger.initialCapital = kDefaultCapital;
+    _ledger.initialUsdCapital = 10000.0;
+    _ledger.averageSameStock = false;
+    _ledger.resetAccountSync();
+    await _persistState();
+    notifyListeners();
+  }
+
   Future<void> updatePrices(Map<String, double> priceMap) async {
     final changed = _ledger.updatePricesSync(priceMap);
     final closed = await evaluateAutoExitConditions();

@@ -155,7 +155,7 @@ class _CloudAccountScreenState extends ConsumerState<CloudAccountScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Sign Out of Cloud Account?'),
         content: const Text(
-          'Your local data stays cached on this phone, and live cloud notifications for this account will stop on this phone until you sign back in.',
+          'Your data stays safely saved in your online Cloud Account. Signing out will clear all user data from this phone and reset it to empty until you sign back in.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
@@ -169,11 +169,21 @@ class _CloudAccountScreenState extends ConsumerState<CloudAccountScreen> {
     );
     if (confirm != true) return;
 
+    setState(() {
+      _isSyncing = true;
+      _statusMsg = 'Saving latest changes online & signing out...';
+      _errorMsg = null;
+    });
+
+    final backupSvc = ref.read(cloudBackupServiceProvider);
+    await backupSvc.syncFullSnapshotToCloud();
     await CentralServerClient.instance.signOut();
+    await backupSvc.clearAllLocalUserDataForSignOut();
     _invalidateAllProviders();
     if (!mounted) return;
     setState(() {
-      _statusMsg = 'Signed out cleanly.';
+      _isSyncing = false;
+      _statusMsg = 'Signed out. All local user data cleared until you sign back in.';
       _errorMsg = null;
     });
   }
