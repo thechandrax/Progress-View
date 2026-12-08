@@ -1807,7 +1807,13 @@ void main() {
     expect(usUrls.first, contains('financialmodelingprep.com/image-stock/AAPL.png'));
 
     final nseUrls = StockLogoAvatar.getLogoCandidates('ABSLAMC', exchange: 'NSE');
-    expect(nseUrls.first, contains('INE647O01011.png'));
+    expect(nseUrls.first, contains('logos2/ABSLAMC.png'));
+    expect(nseUrls, contains('https://images.dhan.co/symbol/ABSLAMC.png'));
+    expect(nseUrls, contains('https://assets-netstorage.groww.in/stock-assets/logos/INE647O01011.png'));
+
+    final aliasUrls = StockLogoAvatar.getLogoCandidates('ZOMATO', exchange: 'NSE');
+    expect(aliasUrls, contains('https://assets-netstorage.groww.in/stock-assets/logos2/ETERNAL.png'));
+    expect(aliasUrls, contains('https://images.dhan.co/symbol/ZOMATO.png'));
 
     expect(
       HybridIndianPriceService.lookupCompanyName('ABSLAMC', fallback: 'ABSLAMC'),

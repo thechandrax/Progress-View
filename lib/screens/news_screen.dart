@@ -7,6 +7,7 @@ import '../data/nse_directory.dart';
 import '../models/news_article.dart';
 import '../providers/portfolio_providers.dart';
 import '../widgets/confirm_delete_dialog.dart';
+import '../widgets/stock_logo_avatar.dart';
 
 class NewsScreen extends ConsumerStatefulWidget {
   const NewsScreen({super.key});
@@ -562,17 +563,10 @@ class _NewsScreenState extends ConsumerState<NewsScreen> {
                           child: ListTile(
                             dense: true,
                             contentPadding: const EdgeInsets.only(left: 10, right: 4),
-                            leading: CircleAvatar(
-                              radius: 14,
-                              backgroundColor: isAlertOn ? const Color(0xFFCCFBF1) : const Color(0xFFE2E8F0),
-                              child: Text(
-                                sym.substring(0, sym.length > 2 ? 2 : sym.length),
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.bold,
-                                  color: isAlertOn ? const Color(0xFF0D9488) : const Color(0xFF64748B),
-                                ),
-                              ),
+                            leading: StockLogoAvatar(
+                              symbol: sym,
+                              size: 30,
+                              fontSize: 10.5,
                             ),
                             title: Text(sym, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                             subtitle: Text(

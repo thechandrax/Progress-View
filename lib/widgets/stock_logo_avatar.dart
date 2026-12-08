@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../data/nse_directory.dart';
 import '../data/price_service.dart';
@@ -175,15 +177,64 @@ class StockLogoAvatar extends StatelessWidget {
     return base.toLowerCase();
   }
 
+  static const Map<String, String> _nseAliases = {
+    'ZOMATO': 'ETERNAL',
+    'TATAMOTORS': 'TMPV',
+    'TMPV': 'TATAMOTORS',
+    'HDFC': 'HDFCBANK',
+    'ADANITRANS': 'ADANIENSOL',
+    'LTI': 'LTIM',
+    'MINDTREE': 'LTIM',
+    'MCDOWELL-N': 'UNITDSPR',
+    'AEGISCHEM': 'AEGISLOG',
+    '^NSEI': 'NIFTY',
+    'NIFTY 50': 'NIFTY',
+    '^NSEBANK': 'BANKNIFTY',
+    'BANK NIFTY': 'BANKNIFTY',
+    '^BSESN': 'SENSEX',
+    'BSE SENSEX': 'SENSEX',
+  };
+
+  static String _normalizeCleanSymbol(String raw) {
+    final upper = raw
+        .replaceAll(RegExp(r'\.(NS|BO|US)$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'-(EQ|BE|BL|BZ)$', caseSensitive: false), '')
+        .trim()
+        .toUpperCase();
+    if (upper == '^NSEI' || upper == 'NIFTY 50') return 'NIFTY';
+    if (upper == '^NSEBANK' || upper == 'BANK NIFTY') return 'BANKNIFTY';
+    if (upper == '^BSESN' || upper == 'BSE SENSEX') return 'SENSEX';
+    return upper;
+  }
+
+  static String? _resolveIsin(String cleanSym, {String? isin}) {
+    if (isin != null && isin.isNotEmpty && isin.startsWith('IN')) {
+      return isin;
+    }
+    if (_symbolAssetMap.containsKey(cleanSym)) {
+      return _symbolAssetMap[cleanSym];
+    }
+    final dirIsin = _directoryIsinMap[cleanSym];
+    if (dirIsin != null && dirIsin.isNotEmpty && dirIsin.startsWith('IN')) {
+      return dirIsin;
+    }
+    final alias = _nseAliases[cleanSym];
+    if (alias != null) {
+      if (_symbolAssetMap.containsKey(alias)) return _symbolAssetMap[alias];
+      final aliasIsin = _directoryIsinMap[alias];
+      if (aliasIsin != null && aliasIsin.isNotEmpty && aliasIsin.startsWith('IN')) {
+        return aliasIsin;
+      }
+    }
+    return null;
+  }
+
   static List<String> getLogoCandidates(
     String symbol, {
     String? isin,
     String? exchange,
   }) {
-    final cleanSym = symbol
-        .replaceAll(RegExp(r'\.(NS|BO|US)$', caseSensitive: false), '')
-        .trim()
-        .toUpperCase();
+    final cleanSym = _normalizeCleanSymbol(symbol);
     if (cleanSym.isEmpty) return const [];
 
     if (HybridIndianPriceService.isCryptoSymbol(symbol, exchange: exchange)) {
@@ -207,36 +258,38 @@ class StockLogoAvatar extends StatelessWidget {
     }
 
     final urls = <String>[];
-    final primaryUrl = getOfficialLogoUrl(cleanSym, isin: isin);
-    if (primaryUrl != null) {
-      urls.add(primaryUrl);
+    void addUnique(String url) {
+      if (!urls.contains(url)) urls.add(url);
     }
-    urls.add('https://assets.tickertape.in/stock-logos/$cleanSym.png');
+
+    final alias = _nseAliases[cleanSym];
+
+    // 1. Latest Groww v2 logos (replaces deprecated/old v1 ISIN logos & covers newly listed/renamed tickers)
+    addUnique('https://assets-netstorage.groww.in/stock-assets/logos2/$cleanSym.png');
+    if (alias != null) {
+      addUnique('https://assets-netstorage.groww.in/stock-assets/logos2/$alias.png');
+    }
+
+    // 2. Dhan CDN (covers stocks & indices missing from Groww v2, e.g. JKPAPER, TMCV, PERSISTENT, NIFTY, BANKNIFTY)
+    addUnique('https://images.dhan.co/symbol/$cleanSym.png');
+    if (alias != null) {
+      addUnique('https://images.dhan.co/symbol/$alias.png');
+    }
+
+    // 3. Groww v1 ISIN fallback (for older/demerged tickers such as TMPV)
+    final resolvedIsin = _resolveIsin(cleanSym, isin: isin);
+    if (resolvedIsin != null) {
+      addUnique('https://assets-netstorage.groww.in/stock-assets/logos/$resolvedIsin.png');
+    }
+
+    // 4. Groww v2 WebP fallback
+    addUnique('https://assets-netstorage.groww.in/stock-assets/logos2/$cleanSym.webp');
     return urls;
   }
 
   static String? getOfficialLogoUrl(String symbol, {String? isin}) {
-    final cleanSym = symbol.replaceAll(RegExp(r'\.(NS|BO|US)$', caseSensitive: false), '').trim().toUpperCase();
-    if (HybridIndianPriceService.isCryptoSymbol(symbol)) {
-      return 'https://assets.coincap.io/assets/icons/${_cryptoBase(cleanSym)}@2x.png';
-    }
-    if (HybridIndianPriceService.isUsSymbol(symbol)) {
-      return 'https://financialmodelingprep.com/image-stock/$cleanSym.png';
-    }
-    if (isin != null && isin.isNotEmpty && isin.startsWith('IN')) {
-      return 'https://assets-netstorage.groww.in/stock-assets/logos/$isin.png';
-    }
-    if (_symbolAssetMap.containsKey(cleanSym)) {
-      final isinCode = _symbolAssetMap[cleanSym]!;
-      return 'https://assets-netstorage.groww.in/stock-assets/logos/$isinCode.png';
-    }
-    if (_directoryIsinMap.containsKey(cleanSym)) {
-      final dirIsin = _directoryIsinMap[cleanSym]!;
-      if (dirIsin.isNotEmpty && dirIsin.startsWith('IN')) {
-        return 'https://assets-netstorage.groww.in/stock-assets/logos/$dirIsin.png';
-      }
-    }
-    return 'https://assets-netstorage.groww.in/stock-assets/logos/$cleanSym.png';
+    final candidates = getLogoCandidates(symbol, isin: isin);
+    return candidates.isEmpty ? null : candidates.first;
   }
 
   Widget _buildFallbackAvatar(String cleanSym, {bool isCrypto = false, bool isUs = false}) {
@@ -276,9 +329,20 @@ class StockLogoAvatar extends StatelessWidget {
     String cleanSym, {
     required bool isCrypto,
     required bool isUs,
+    bool allowDynamicLookup = true,
   }) {
+    final fallback = _buildFallbackAvatar(cleanSym, isCrypto: isCrypto, isUs: isUs);
     if (idx >= urls.length) {
-      return _buildFallbackAvatar(cleanSym, isCrypto: isCrypto, isUs: isUs);
+      if (allowDynamicLookup &&
+          !isCrypto &&
+          !isUs &&
+          !Platform.environment.containsKey('FLUTTER_TEST')) {
+        return _DynamicNseLogoFallback(
+          symbol: cleanSym,
+          fallback: fallback,
+        );
+      }
+      return fallback;
     }
     return Image.network(
       urls[idx],
@@ -289,20 +353,18 @@ class StockLogoAvatar extends StatelessWidget {
         cleanSym,
         isCrypto: isCrypto,
         isUs: isUs,
+        allowDynamicLookup: allowDynamicLookup,
       ),
       loadingBuilder: (_, child, loadingProgress) {
         if (loadingProgress == null) return child;
-        return _buildFallbackAvatar(cleanSym, isCrypto: isCrypto, isUs: isUs);
+        return fallback;
       },
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final cleanSym = symbol
-        .replaceAll(RegExp(r'\.(NS|BO|US)$', caseSensitive: false), '')
-        .trim()
-        .toUpperCase();
+    final cleanSym = _normalizeCleanSymbol(symbol);
     final isCrypto = HybridIndianPriceService.isCryptoSymbol(symbol, exchange: exchange);
     final isUs = !isCrypto && HybridIndianPriceService.isUsSymbol(symbol, exchange: exchange);
     final urls = getLogoCandidates(symbol, isin: isin, exchange: exchange);
@@ -332,6 +394,134 @@ class StockLogoAvatar extends StatelessWidget {
           child: _buildChainedImage(urls, 0, cleanSym, isCrypto: isCrypto, isUs: isUs),
         ),
       ),
+    );
+  }
+}
+
+/// Resolves Groww contract/scrip IDs (e.g. `GSTK532162`) at runtime when static CDNs miss an obscure NSE stock.
+class _DynamicNseLogoFallback extends StatefulWidget {
+  final String symbol;
+  final Widget fallback;
+
+  const _DynamicNseLogoFallback({
+    required this.symbol,
+    required this.fallback,
+  });
+
+  @override
+  State<_DynamicNseLogoFallback> createState() => _DynamicNseLogoFallbackState();
+}
+
+class _DynamicNseLogoFallbackState extends State<_DynamicNseLogoFallback> {
+  static final Map<String, List<String>> _cache = {};
+  static final Map<String, Future<List<String>>> _inflight = {};
+
+  List<String>? _urls;
+  int _idx = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _urls = _cache[widget.symbol];
+    if (_urls == null) {
+      _resolve();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _DynamicNseLogoFallback oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.symbol != widget.symbol) {
+      _idx = 0;
+      _urls = _cache[widget.symbol];
+      if (_urls == null) {
+        _resolve();
+      }
+    }
+  }
+
+  Future<void> _resolve() async {
+    final resolved = await _inflight.putIfAbsent(widget.symbol, () async {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+      try {
+        final uri = Uri.https('groww.in', '/v1/api/search/v1/entity', {
+          'app': 'false',
+          'entity_type': 'stocks',
+          'page': '0',
+          'q': widget.symbol,
+          'size': '3',
+        });
+        final req = await client.getUrl(uri);
+        req.headers.set('User-Agent', 'Mozilla/5.0');
+        final res = await req.close();
+        if (res.statusCode != 200) return <String>[];
+        final body = await res.transform(utf8.decoder).join();
+        final decoded = jsonDecode(body);
+        final content = decoded is Map ? decoded['content'] : null;
+        if (content is! List || content.isEmpty) return <String>[];
+
+        Map? best;
+        for (final item in content) {
+          if (item is! Map) continue;
+          final nse = (item['nse_scrip_code']?.toString() ?? '').toUpperCase();
+          if (nse == widget.symbol) {
+            best = item;
+            break;
+          }
+        }
+        best ??= content.first is Map ? content.first as Map : null;
+        if (best == null) return <String>[];
+
+        final found = <String>[];
+        final nseCode = (best['nse_scrip_code']?.toString() ?? '').trim().toUpperCase();
+        final contractId = (best['groww_contract_id']?.toString() ?? '').trim();
+        final isin = (best['isin']?.toString() ?? '').trim().toUpperCase();
+        if (nseCode.isNotEmpty && nseCode != widget.symbol) {
+          found.add('https://assets-netstorage.groww.in/stock-assets/logos2/$nseCode.png');
+          found.add('https://images.dhan.co/symbol/$nseCode.png');
+        }
+        if (contractId.isNotEmpty) {
+          found.add('https://assets-netstorage.groww.in/stock-assets/logos/$contractId.png');
+        }
+        if (isin.isNotEmpty) {
+          found.add('https://assets-netstorage.groww.in/stock-assets/logos/$isin.png');
+        }
+        return found;
+      } catch (_) {
+        return <String>[];
+      } finally {
+        client.close();
+      }
+    });
+    _inflight.remove(widget.symbol);
+    _cache[widget.symbol] = resolved;
+    if (mounted) {
+      setState(() {
+        _urls = resolved;
+        _idx = 0;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final urls = _urls;
+    if (urls == null || _idx >= urls.length) {
+      return widget.fallback;
+    }
+    return Image.network(
+      urls[_idx],
+      fit: BoxFit.contain,
+      errorBuilder: (context, error, stackTrace) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() => _idx++);
+        });
+        return widget.fallback;
+      },
+      loadingBuilder: (_, child, loadingProgress) {
+        if (loadingProgress == null) return child;
+        return widget.fallback;
+      },
     );
   }
 }
