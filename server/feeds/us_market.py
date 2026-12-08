@@ -41,7 +41,7 @@ class UsMarketFeed:
         async def fetch_one(orig: str) -> None:
             clean = orig.replace(".US", "").strip().upper()
             cached = self._quote_cache.get(clean)
-            if cached is not None and (now_ts - cached[0]) < 8.0:
+            if cached is not None and (now_ts - cached[0]) < 1.5:
                 out[orig] = cached[1].model_copy(update={"symbol": orig})
                 return
 
@@ -106,35 +106,42 @@ class UsMarketFeed:
 
 
 async def fetch_yahoo_quote(yahoo_symbol: str, orig_symbol: str, client: httpx.AsyncClient) -> QuoteOut | None:
-    try:
-        resp = await client.get(
-            f"https://query1.finance.yahoo.com/v8/finance/chart/{yahoo_symbol}",
-            params={"interval": "1m", "range": "1d"},
-            headers=_YAHOO_HEADERS,
-            timeout=6.0,
-        )
-        if resp.status_code != 200:
-            return None
-        meta = resp.json()["chart"]["result"][0]["meta"]
-        ltp = float(meta.get("regularMarketPrice") or 0.0)
-        prev = float(meta.get("chartPreviousClose") or meta.get("previousClose") or ltp)
-        if ltp <= 0:
-            return None
-        pct = ((ltp - prev) / prev * 100.0) if prev > 0 else 0.0
-        return QuoteOut(
-            symbol=orig_symbol,
-            ltp=ltp,
-            prev_close=prev,
-            change_pct=pct,
-            open=float(meta.get("regularMarketOpen") or ltp) if meta.get("regularMarketOpen") else None,
-            day_high=float(meta.get("regularMarketDayHigh") or ltp) if meta.get("regularMarketDayHigh") else None,
-            day_low=float(meta.get("regularMarketDayLow") or ltp) if meta.get("regularMarketDayLow") else None,
-            volume=int(meta["regularMarketVolume"]) if meta.get("regularMarketVolume") else None,
-            source="Yahoo Cached",
-            updated_at=datetime.now(timezone.utc).isoformat(),
-        )
-    except Exception:
-        return None
+    headers = {
+        **_YAHOO_HEADERS,
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "Pragma": "no-cache",
+    }
+    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+        try:
+            resp = await client.get(
+                f"https://{host}/v8/finance/chart/{yahoo_symbol}",
+                params={"interval": "1m", "range": "1d"},
+                headers=headers,
+                timeout=6.0,
+            )
+            if resp.status_code != 200:
+                continue
+            meta = resp.json()["chart"]["result"][0]["meta"]
+            ltp = float(meta.get("regularMarketPrice") or 0.0)
+            prev = float(meta.get("chartPreviousClose") or meta.get("previousClose") or ltp)
+            if ltp <= 0:
+                continue
+            pct = ((ltp - prev) / prev * 100.0) if prev > 0 else 0.0
+            return QuoteOut(
+                symbol=orig_symbol,
+                ltp=ltp,
+                prev_close=prev,
+                change_pct=pct,
+                open=float(meta.get("regularMarketOpen") or ltp) if meta.get("regularMarketOpen") else None,
+                day_high=float(meta.get("regularMarketDayHigh") or ltp) if meta.get("regularMarketDayHigh") else None,
+                day_low=float(meta.get("regularMarketDayLow") or ltp) if meta.get("regularMarketDayLow") else None,
+                volume=int(meta["regularMarketVolume"]) if meta.get("regularMarketVolume") else None,
+                source="Yahoo Live",
+                updated_at=datetime.now(timezone.utc).isoformat(),
+            )
+        except Exception:
+            continue
+    return None
 
 
 async def fetch_yahoo_candles(yahoo_symbol: str, tf: str, client: httpx.AsyncClient) -> list[Bar]:

@@ -52,6 +52,8 @@ class BinanceFeed:
     def __init__(self, on_tick: Optional[Callable[[str, float], None]] = None) -> None:
         self._pairs: set[str] = set(_DEFAULT_PAIRS)
         self._quotes: dict[str, QuoteOut] = {}
+        self._24h_prev_close: dict[str, float] = {}
+        self._24h_change_pct: dict[str, float] = {}
         self._bars_1m: dict[str, list[Bar]] = {}
         self._rest_cache: dict[str, tuple[float, list[Bar]]] = {}
         self._ws_connected = False
@@ -97,7 +99,9 @@ class BinanceFeed:
     async def _ws_loop(self) -> None:
         while self._running:
             self._resubscribe_event.clear()
-            streams = "/".join(f"{p.lower()}@kline_1m" for p in sorted(self._pairs))
+            streams = "/".join(
+                f"{p.lower()}@kline_1m/{p.lower()}@ticker" for p in sorted(self._pairs)
+            )
             url = f"wss://stream.binance.com:9443/stream?streams={streams}"
             try:
                 async with websockets.connect(url, ping_interval=20, ping_timeout=20) as ws:
@@ -128,6 +132,40 @@ class BinanceFeed:
         try:
             payload = json.loads(raw)
             data = payload.get("data", payload)
+            if not isinstance(data, dict):
+                return
+
+            # 1. Real-time 24hr Ticker stream gives exact rolling 24h open/prev_close & change %
+            if data.get("e") == "24hrTicker" and "c" in data:
+                pair = str(data.get("s") or "").upper()
+                if not pair:
+                    return
+                ltp = float(data["c"])
+                if ltp <= 0:
+                    return
+                pct = float(data.get("P") or 0.0)
+                open_24h = float(data.get("o") or 0.0)
+                prev_close = open_24h if open_24h > 0 else (
+                    ltp / (1.0 + pct / 100.0) if pct > -99.0 else ltp
+                )
+                self._24h_prev_close[pair] = prev_close
+                self._24h_change_pct[pair] = pct
+                self._quotes[pair] = QuoteOut(
+                    symbol=pair,
+                    ltp=ltp,
+                    prev_close=prev_close,
+                    change_pct=pct,
+                    open=open_24h if open_24h > 0 else ltp,
+                    day_high=float(data.get("h") or ltp),
+                    day_low=float(data.get("l") or ltp),
+                    volume=int(float(data.get("v") or 0.0)),
+                    source="Binance WS",
+                    updated_at=datetime.now(timezone.utc).isoformat(),
+                )
+                if self._on_tick is not None:
+                    self._on_tick(pair, ltp)
+                return
+
             k = data.get("k")
             if not isinstance(k, dict):
                 return
@@ -153,7 +191,10 @@ class BinanceFeed:
                     del bars[: len(bars) - 300]
 
             prev_quote = self._quotes.get(pair)
-            prev_close = prev_quote.prev_close if prev_quote and prev_quote.prev_close > 0 else bar.open
+            prev_close = self._24h_prev_close.get(
+                pair,
+                prev_quote.prev_close if prev_quote and prev_quote.prev_close > 0 else bar.open,
+            )
             pct = ((bar.close - prev_close) / prev_close * 100.0) if prev_close > 0 else 0.0
             self._quotes[pair] = QuoteOut(
                 symbol=pair,
@@ -179,7 +220,7 @@ class BinanceFeed:
         for sym in symbols:
             pair = normalize_binance_pair(sym)
             cached = self._quotes.get(pair)
-            if cached is not None:
+            if cached is not None and pair in self._24h_prev_close:
                 result[sym] = cached.model_copy(update={"symbol": sym})
             else:
                 missing.append((sym, pair))
@@ -195,8 +236,10 @@ class BinanceFeed:
                     if resp.status_code == 200:
                         d = resp.json()
                         ltp = float(d["lastPrice"])
-                        prev = float(d.get("prevClosePrice") or ltp)
+                        prev = float(d.get("prevClosePrice") or d.get("openPrice") or ltp)
                         pct = float(d.get("priceChangePercent") or 0.0)
+                        self._24h_prev_close[pair] = prev
+                        self._24h_change_pct[pair] = pct
                         q = QuoteOut(
                             symbol=pair,
                             ltp=ltp,

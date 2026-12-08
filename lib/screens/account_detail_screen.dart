@@ -7,6 +7,7 @@ import '../models/account.dart';
 import '../models/holding_summary.dart';
 import '../models/quote.dart';
 import '../providers/portfolio_providers.dart';
+import '../widgets/marquee_text.dart';
 import '../widgets/privacy_text.dart';
 import '../widgets/shares_qty_badge.dart';
 import '../widgets/stock_holding_card.dart';
@@ -67,11 +68,12 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            h.companyName.isNotEmpty ? h.companyName : h.symbol,
+                          MarqueeText(
+                            text: HybridIndianPriceService.lookupCompanyName(
+                              h.symbol,
+                              fallback: h.companyName,
+                            ),
                             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF0F172A)),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
                           const SizedBox(height: 2),
                           Row(
@@ -241,11 +243,12 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Text(
-                                        h.companyName.isNotEmpty ? h.companyName : h.symbol,
+                                      MarqueeText(
+                                        text: HybridIndianPriceService.lookupCompanyName(
+                                          h.symbol,
+                                          fallback: h.companyName,
+                                        ),
                                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
                                       ),
                                       Text(
                                         'Account: ${_currentAccount.name}',

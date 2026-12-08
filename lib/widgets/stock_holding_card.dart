@@ -39,9 +39,10 @@ class StockHoldingCard extends StatelessWidget {
     final pnlPct = holding.getUnrealizedPnlPct(ltp);
     final isPositive = pnl >= 0;
 
-    final displayName = holding.companyName.isNotEmpty && holding.companyName != holding.symbol
-        ? holding.companyName
-        : holding.symbol;
+    final displayName = HybridIndianPriceService.lookupCompanyName(
+      holding.symbol,
+      fallback: holding.companyName,
+    );
 
     final mtfAlloc = holding.accountAllocations.where((a) => a.isMtf).toList();
     final mtfLev = mtfAlloc.isNotEmpty ? mtfAlloc.first.leverage.toInt() : 4;

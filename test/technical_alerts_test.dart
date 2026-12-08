@@ -10,6 +10,7 @@ import 'package:stock_tracker/core/indicators/technical_indicators.dart';
 import 'package:stock_tracker/core/journal/trade_journal_service.dart';
 import 'package:stock_tracker/core/notifications/technical_alert_service.dart';
 import 'package:stock_tracker/core/sync/central_server_client.dart';
+import 'package:stock_tracker/data/price_service.dart';
 import 'package:stock_tracker/models/candle.dart';
 import 'package:stock_tracker/models/demo_trade.dart';
 import 'package:stock_tracker/models/holding_summary.dart';
@@ -25,6 +26,7 @@ import 'package:stock_tracker/widgets/interactive_candle_chart.dart';
 import 'package:stock_tracker/widgets/marquee_text.dart';
 import 'package:stock_tracker/widgets/shares_qty_badge.dart';
 import 'package:stock_tracker/widgets/stock_holding_card.dart';
+import 'package:stock_tracker/widgets/stock_logo_avatar.dart';
 
 List<Candle> _candlesFromCloses(List<double> closes) {
   final start = DateTime(2026, 12, 4, 9, 15);
@@ -1494,14 +1496,24 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Active tab checks: RSI 1M uppercase, Arrange/Filter controls, C-1 concise clause, no Stocks list, no Fired time
+    // Active tab checks: RSI 1M uppercase, ON default filter (no Arrange dropdown, no manual Refresh icon), C-1 concise clause
     expect(find.text('RSI 1M'), findsOneWidget);
-    expect(find.text('Arrange'), findsOneWidget);
+    expect(find.text('Arrange'), findsNothing);
+    expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+    expect(find.text('ON'), findsOneWidget);
     expect(find.text('C-1'), findsOneWidget);
     expect(find.text('RSI Crossing Up 55.0'), findsOneWidget);
     expect(find.text('1m'), findsNothing);
     expect(find.textContaining('Stocks ('), findsNothing);
     expect(find.textContaining('Fired:'), findsNothing);
+
+    // Switch to Groups tab: verify Day Up (%) / Day Down (%) labels and no manual Refresh
+    await tester.tap(find.text('Groups (0)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Day Up (%)'), findsOneWidget);
+    expect(find.text('Day Down (%)'), findsOneWidget);
+    await tester.tap(find.text('Active (1)'));
+    await tester.pumpAndSettle();
 
     // Tapping a Group Alert card -> switching to Single Stock leaves search box empty (only hint, no HINDALCO/BTCUSDT!)
     await tester.tap(find.text('Crypto 1'));
@@ -1785,5 +1797,29 @@ void main() {
     expect(decoded.priceDownIsUp, isTrue);
     expect(decoded.minPriceDownPct, 2.5);
     expect(decoded.summaryDescription, contains('Day Up >= 2.5%'));
+  });
+
+  test('StockLogoAvatar & HybridIndianPriceService resolve Crypto, US, and NSE logos and full names', () {
+    final cryptoUrls = StockLogoAvatar.getLogoCandidates('BTCUSDT', exchange: 'CRYPTO');
+    expect(cryptoUrls.first, contains('assets.coincap.io/assets/icons/btc@2x.png'));
+
+    final usUrls = StockLogoAvatar.getLogoCandidates('AAPL', exchange: 'US');
+    expect(usUrls.first, contains('financialmodelingprep.com/image-stock/AAPL.png'));
+
+    final nseUrls = StockLogoAvatar.getLogoCandidates('ABSLAMC', exchange: 'NSE');
+    expect(nseUrls.first, contains('INE647O01011.png'));
+
+    expect(
+      HybridIndianPriceService.lookupCompanyName('ABSLAMC', fallback: 'ABSLAMC'),
+      'Aditya Birla Sun Life AMC Limited',
+    );
+    expect(
+      HybridIndianPriceService.lookupCompanyName('BTCUSDT'),
+      'Bitcoin / Tether',
+    );
+    expect(
+      HybridIndianPriceService.lookupCompanyName('AAPL'),
+      'Apple Inc.',
+    );
   });
 }

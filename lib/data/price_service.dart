@@ -38,6 +38,20 @@ class HybridIndianPriceService implements PriceService {
     'LINK', 'SUI', 'SHIB', 'DOT', 'LTC', 'TON', 'PEPE', 'MATIC',
   };
 
+  static final Map<String, String> _companyNameLookup = {
+    for (final s in kAllNseStocks) s.symbol.toUpperCase(): s.name,
+    for (final c in popularCryptoList) c['symbol']!.toUpperCase(): c['name']!,
+    for (final u in popularUsStocksList) u['symbol']!.toUpperCase(): u['name']!,
+    'NIFTY': 'NIFTY 50 Index',
+    'BANKNIFTY': 'BANK NIFTY Index',
+    'SENSEX': 'BSE SENSEX Index',
+  };
+
+  static final Set<String> _knownUsTickers = {
+    for (final u in popularUsStocksList) u['symbol']!.toUpperCase(),
+    'GOOG', 'PLTR', 'INTC', 'AVGO', 'PYPL', 'DIS', 'V', 'MA', 'JPM', 'WMT', 'COST',
+  };
+
   static const List<Map<String, String>> popularCryptoList = [
     {'symbol': 'BTCUSDT', 'name': 'Bitcoin / Tether', 'exchange': 'CRYPTO'},
     {'symbol': 'ETHUSDT', 'name': 'Ethereum / Tether', 'exchange': 'CRYPTO'},
@@ -83,7 +97,25 @@ class HybridIndianPriceService implements PriceService {
   static bool isUsSymbol(String symbol, {String? exchange}) {
     final ex = exchange?.toUpperCase();
     if (ex == 'US' || ex == 'NASDAQ' || ex == 'NYSE') return true;
-    return symbol.trim().toUpperCase().endsWith('.US');
+    final clean = symbol.trim().toUpperCase();
+    if (clean.endsWith('.US')) return true;
+    return _knownUsTickers.contains(clean);
+  }
+
+  static String lookupCompanyName(String symbol, {String? fallback}) {
+    final clean = symbol
+        .replaceAll(RegExp(r'\.(NS|BO|US)$', caseSensitive: false), '')
+        .trim()
+        .toUpperCase();
+    final fb = (fallback ?? '').trim();
+    if (fb.isNotEmpty &&
+        fb.toUpperCase() != clean &&
+        fb.toUpperCase() != symbol.trim().toUpperCase()) {
+      return fb;
+    }
+    return _companyNameLookup[clean] ??
+        _companyNameLookup[symbol.trim().toUpperCase()] ??
+        (fb.isNotEmpty ? fb : clean);
   }
 
   static String toBinancePair(String symbol) {
@@ -196,7 +228,10 @@ class HybridIndianPriceService implements PriceService {
       try {
         final chartUrl =
             'https://$host/v8/finance/chart/$yahooTicker?interval=1d&range=1d';
-        final cRes = await _dio.get(chartUrl);
+        final cRes = await _dio.get(
+          chartUrl,
+          options: Options(headers: {'Cache-Control': 'no-cache, no-store'}),
+        );
         if (cRes.statusCode == 200 && cRes.data is Map) {
           final meta = cRes.data['chart']?['result']?[0]?['meta'] as Map?;
           if (meta != null) {

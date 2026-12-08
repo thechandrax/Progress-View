@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +13,8 @@ import '../models/technical_alert.dart';
 import '../providers/portfolio_providers.dart';
 import '../widgets/bold_toggle_switch.dart';
 import '../widgets/confirm_delete_dialog.dart';
+import '../widgets/marquee_text.dart';
+import '../widgets/stock_logo_avatar.dart';
 import 'angel_one_settings_screen.dart';
 import 'screener_screen.dart';
 import 'stock_chart_screen.dart';
@@ -1623,13 +1626,13 @@ Future<void> showCreateTechnicalAlertSheet(
                                               minPriceDownCtrl.clear();
                                             }
                                           },
-                                          decoration: InputDecoration(
-                                            isDense: true,
-                                            border: const OutlineInputBorder(),
-                                            labelText: comboPriceDownIsUp
-                                                ? 'Min % Up'
-                                                : 'Min % Down',
-                                          ),
+                                            decoration: InputDecoration(
+                                              isDense: true,
+                                              border: const OutlineInputBorder(),
+                                              labelText: comboPriceDownIsUp
+                                                  ? 'Min Up (%)'
+                                                  : 'Min Down (%)',
+                                            ),
                                         ),
                                       ),
                                     ],
@@ -2478,13 +2481,6 @@ Widget _buildMarketSymbolRowCard({
       ? _cleanMarketSubtitle(subtitle)
       : _resolveMarketSymbolSubtitle(symbol, exchange);
 
-  final Color avatarBg = exchange == 'CRYPTO'
-      ? const Color(0xFFFEF3C7)
-      : (exchange == 'US' ? const Color(0xFFDBEAFE) : const Color(0xFFEEF2FF));
-  final Color avatarFg = exchange == 'CRYPTO'
-      ? const Color(0xFFB45309)
-      : (exchange == 'US' ? const Color(0xFF1D4ED8) : const Color(0xFF4338CA));
-
   void openChart() {
     Navigator.push(
       context,
@@ -2515,27 +2511,24 @@ Widget _buildMarketSymbolRowCard({
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Row(
           children: [
-            CircleAvatar(
-              radius: 18,
-              backgroundColor: avatarBg,
-              child: Text(
-                symbol.length > 3 ? symbol.substring(0, 3) : symbol,
-                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: avatarFg),
-              ),
+            StockLogoAvatar(
+              symbol: symbol,
+              exchange: exchange,
+              size: 36,
+              fontSize: 11.5,
             ),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    symbol,
+                  MarqueeText(
+                    text: symbol,
                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
                   ),
-                  Text(
-                    sub,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  const SizedBox(height: 1),
+                  MarqueeText(
+                    text: sub,
                     style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                   ),
                 ],
@@ -2599,15 +2592,15 @@ class AlertsScreen extends ConsumerStatefulWidget {
 class _AlertsScreenState extends ConsumerState<AlertsScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  bool _isCheckingNow = false;
   String _groupMarketFilter = 'ALL';
   String _groupStockSort = 'CUSTOM';
   String _groupDayFilter = 'ALL';
-  String _activeFilter = 'ALL';
-  String _activeSort = 'CUSTOM';
+  String _activeFilter = 'ENABLED';
   final Set<String> _expandedGroupIds = {};
   Map<String, Quote> _groupQuotes = {};
   String _groupQuotesSig = '';
+  List<StockGroup> _latestGroups = const [];
+  Timer? _groupLiveTimer;
 
   Quote? _quoteForSymbol(String s) =>
       _groupQuotes[s] ?? _groupQuotes['$s.NS'] ?? _groupQuotes['$s.BO'];
@@ -2640,7 +2633,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
   }
 
   List<TechnicalAlertRule> _filteredSortedAlerts(List<TechnicalAlertRule> alerts) {
-    final out = alerts.where((a) {
+    return alerts.where((a) {
       switch (_activeFilter) {
         case 'ENABLED':
           return a.enabled;
@@ -2660,47 +2653,30 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
           return true;
       }
     }).toList();
-
-    switch (_activeSort) {
-      case 'ENABLED_FIRST':
-        out.sort((a, b) => (b.enabled ? 1 : 0).compareTo(a.enabled ? 1 : 0));
-        break;
-      case 'LOCKED_FIRST':
-        int lockedScore(TechnicalAlertRule r) =>
-            r.isGroupRule ? r.groupArmedFlags.values.where((v) => v).length : (r.isArmedLocked ? 1 : 0);
-        out.sort((a, b) => lockedScore(b).compareTo(lockedScore(a)));
-        break;
-      case 'AZ':
-        out.sort((a, b) {
-          final na = (a.isGroupRule ? (a.groupName ?? a.symbol) : a.symbol).toUpperCase();
-          final nb = (b.isGroupRule ? (b.groupName ?? b.symbol) : b.symbol).toUpperCase();
-          return na.compareTo(nb);
-        });
-        break;
-      case 'GROUP_SIZE':
-        out.sort((a, b) => b.groupSymbols.length.compareTo(a.groupSymbols.length));
-        break;
-      case 'MARKET':
-        String mRank(TechnicalAlertRule r) => r.isCrypto ? '0' : (r.isUsStock ? '1' : '2');
-        out.sort((a, b) => mRank(a).compareTo(mRank(b)));
-        break;
-    }
-    return out;
   }
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 4, vsync: this);
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      _groupLiveTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+        if (mounted && _latestGroups.isNotEmpty) {
+          _fetchGroupQuotes(_latestGroups);
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
+    _groupLiveTimer?.cancel();
     _tabController.dispose();
     super.dispose();
   }
 
   void _ensureGroupQuotes(List<StockGroup> groups) {
+    _latestGroups = groups;
     if (Platform.environment.containsKey('FLUTTER_TEST') || groups.isEmpty) return;
     final sig = groups.map((g) => '${g.id}:${g.symbols.length}').join('|');
     if (sig == _groupQuotesSig) return;
@@ -2743,32 +2719,6 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
         setState(() => _groupQuotes = fetched);
       }
     } catch (_) {}
-  }
-
-  Future<void> _runManualCheck() async {
-    if (_isCheckingNow) return;
-    setState(() => _isCheckingNow = true);
-    try {
-      final svc = ref.read(technicalAlertServiceProvider);
-      final logs = await svc.evaluateAllAlerts(ref.read(priceServiceProvider));
-      ref.invalidate(technicalAlertsProvider);
-      ref.invalidate(technicalAlertHistoryProvider);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              logs.isEmpty
-                  ? 'SmartAPI scan complete. No alert conditions matched yet.'
-                  : '${logs.length} alert(s) triggered!',
-            ),
-            backgroundColor: const Color(0xFF0D9488),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isCheckingNow = false);
-    }
   }
 
   Widget _buildToggleSwitch({required bool value, required ValueChanged<bool> onChanged}) {
@@ -3079,20 +3029,6 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
             visualDensity: VisualDensity.compact,
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
-            icon: _isCheckingNow
-                ? const SizedBox(
-                    width: 17,
-                    height: 17,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0D9488)),
-                  )
-                : const Icon(Icons.refresh_rounded, size: 21),
-            tooltip: 'Check Alerts Now',
-            onPressed: _runManualCheck,
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
             icon: const Icon(Icons.dashboard_customize_rounded, color: Color(0xFF0D9488), size: 20),
             tooltip: 'Customize Alert Format & Triggers',
             onPressed: () => showCustomizeAlertFormatSheet(context, ref),
@@ -3196,50 +3132,9 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                   scrollDirection: Axis.horizontal,
                                   child: Row(
                                     children: [
-                                      PopupMenuButton<String>(
-                                        tooltip: 'Sort / Arrange Alerts',
-                                        onSelected: (v) => setState(() => _activeSort = v),
-                                        itemBuilder: (_) => const [
-                                          PopupMenuItem(value: 'CUSTOM', child: Text('Custom (Default)')),
-                                          PopupMenuItem(value: 'ENABLED_FIRST', child: Text('ON Alerts First')),
-                                          PopupMenuItem(value: 'LOCKED_FIRST', child: Text('Locked / Triggered First')),
-                                          PopupMenuItem(value: 'GROUP_SIZE', child: Text('Group Size (High -> Low)')),
-                                          PopupMenuItem(value: 'MARKET', child: Text('By Market')),
-                                          PopupMenuItem(value: 'AZ', child: Text('Name (A -> Z)')),
-                                        ],
-                                        child: Container(
-                                          margin: const EdgeInsets.only(right: 6),
-                                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                                          decoration: BoxDecoration(
-                                            color: _activeSort != 'CUSTOM' ? const Color(0xFFCCFBF1) : Colors.white,
-                                            borderRadius: BorderRadius.circular(8),
-                                            border: Border.all(
-                                              color: _activeSort != 'CUSTOM' ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1),
-                                            ),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const Icon(Icons.sort_rounded, size: 15, color: Color(0xFF0F766E)),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                switch (_activeSort) {
-                                                  'ENABLED_FIRST' => 'Sort: ON First',
-                                                  'LOCKED_FIRST' => 'Sort: Locked',
-                                                  'GROUP_SIZE' => 'Sort: Size',
-                                                  'MARKET' => 'Sort: Market',
-                                                  'AZ' => 'Sort: A-Z',
-                                                  _ => 'Arrange',
-                                                },
-                                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
                                       for (final f in const [
-                                        ('ALL', 'All'),
                                         ('ENABLED', 'ON'),
+                                        ('ALL', 'All'),
                                         ('DISABLED', 'OFF'),
                                         ('NSE', 'NSE'),
                                         ('CRYPTO', 'Crypto'),
@@ -3616,8 +3511,8 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                                   ('CUSTOM', 'Custom'),
                                   ('PRICE_DESC', 'Price High -> Low'),
                                   ('PRICE_ASC', 'Price Low -> High'),
-                                  ('DAY_UP_DESC', 'Day Up %'),
-                                  ('DAY_DOWN_ASC', 'Day Down %'),
+                                  ('DAY_UP_DESC', 'Day Up (%)'),
+                                  ('DAY_DOWN_ASC', 'Day Down (%)'),
                                   ('AZ', 'A -> Z'),
                                 ])
                                   Padding(
@@ -3834,6 +3729,7 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
   bool _isLoading = false;
   Map<String, Quote> _quotes = {};
   List<Map<String, dynamic>> _items = [];
+  Timer? _autoRefreshTimer;
 
   @override
   void initState() {
@@ -3841,11 +3737,15 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
     _items = _defaultItems();
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       Future.microtask(_loadPrices);
+      _autoRefreshTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+        if (mounted) _loadPrices(silent: true);
+      });
     }
   }
 
   @override
   void dispose() {
+    _autoRefreshTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -3860,9 +3760,11 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
             .toList();
   }
 
-  Future<void> _loadPrices() async {
+  Future<void> _loadPrices({bool silent = false}) async {
     if (!mounted) return;
-    setState(() => _isLoading = true);
+    if (!silent) {
+      setState(() => _isLoading = true);
+    }
     try {
       final svc = ref.read(priceServiceProvider);
       final qText = _searchCtrl.text.trim();
@@ -3880,11 +3782,13 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
       if (!mounted) return;
       setState(() {
         _items = list;
-        _quotes = fetched;
+        if (fetched.isNotEmpty) {
+          _quotes = fetched;
+        }
         _isLoading = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted && !silent) setState(() => _isLoading = false);
     }
   }
 
@@ -3970,10 +3874,7 @@ class _GlobalMarketTabState extends ConsumerState<_GlobalMarketTab> {
                         child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0D9488)),
                       ),
                     )
-                  : IconButton(
-                      icon: const Icon(Icons.refresh_rounded, size: 18, color: Color(0xFF0D9488)),
-                      onPressed: _loadPrices,
-                    ),
+                  : null,
               filled: true,
               fillColor: Colors.white,
               contentPadding: const EdgeInsets.symmetric(vertical: 8),

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import '../data/nse_directory.dart';
+import '../data/price_service.dart';
 
 class StockLogoAvatar extends StatelessWidget {
   final String symbol;
   final String? isin;
+  final String? exchange;
   final double size;
   final double fontSize;
 
@@ -11,6 +13,7 @@ class StockLogoAvatar extends StatelessWidget {
     super.key,
     required this.symbol,
     this.isin,
+    this.exchange,
     this.size = 40,
     this.fontSize = 13.5,
   });
@@ -132,8 +135,94 @@ class StockLogoAvatar extends StatelessWidget {
     'TVSMOTOR': 'INE494B01023',
   };
 
+  static const Map<String, String> _usDomainMap = {
+    'AAPL': 'apple.com',
+    'TSLA': 'tesla.com',
+    'NVDA': 'nvidia.com',
+    'MSFT': 'microsoft.com',
+    'AMZN': 'amazon.com',
+    'GOOGL': 'google.com',
+    'GOOG': 'google.com',
+    'META': 'meta.com',
+    'AMD': 'amd.com',
+    'NFLX': 'netflix.com',
+    'COIN': 'coinbase.com',
+    'PLTR': 'palantir.com',
+    'PYPL': 'paypal.com',
+    'INTC': 'intel.com',
+    'CRM': 'salesforce.com',
+    'ORCL': 'oracle.com',
+    'AVGO': 'broadcom.com',
+    'UBER': 'uber.com',
+    'DIS': 'thewaltdisneycompany.com',
+    'V': 'visa.com',
+    'MA': 'mastercard.com',
+    'JPM': 'jpmorganchase.com',
+    'WMT': 'walmart.com',
+    'COST': 'costco.com',
+    'SPY': 'ssga.com',
+    'QQQ': 'invesco.com',
+  };
+
+  static String _cryptoBase(String cleanSym) {
+    var base = cleanSym.toUpperCase();
+    for (final suffix in const ['USDT', 'BUSD', 'USDC', '-USD']) {
+      if (base.endsWith(suffix) && base.length > suffix.length) {
+        base = base.substring(0, base.length - suffix.length);
+        break;
+      }
+    }
+    return base.toLowerCase();
+  }
+
+  static List<String> getLogoCandidates(
+    String symbol, {
+    String? isin,
+    String? exchange,
+  }) {
+    final cleanSym = symbol
+        .replaceAll(RegExp(r'\.(NS|BO|US)$', caseSensitive: false), '')
+        .trim()
+        .toUpperCase();
+    if (cleanSym.isEmpty) return const [];
+
+    if (HybridIndianPriceService.isCryptoSymbol(symbol, exchange: exchange)) {
+      final base = _cryptoBase(cleanSym);
+      return [
+        'https://assets.coincap.io/assets/icons/$base@2x.png',
+        'https://raw.githubusercontent.com/spothq/cryptocurrency-icons/master/128/color/$base.png',
+      ];
+    }
+
+    if (HybridIndianPriceService.isUsSymbol(symbol, exchange: exchange)) {
+      final urls = <String>[
+        'https://financialmodelingprep.com/image-stock/$cleanSym.png',
+        'https://assets.parqet.com/logos/symbol/$cleanSym?format=png',
+      ];
+      final domain = _usDomainMap[cleanSym];
+      if (domain != null) {
+        urls.add('https://www.google.com/s2/favicons?domain=$domain&sz=128');
+      }
+      return urls;
+    }
+
+    final urls = <String>[];
+    final primaryUrl = getOfficialLogoUrl(cleanSym, isin: isin);
+    if (primaryUrl != null) {
+      urls.add(primaryUrl);
+    }
+    urls.add('https://assets.tickertape.in/stock-logos/$cleanSym.png');
+    return urls;
+  }
+
   static String? getOfficialLogoUrl(String symbol, {String? isin}) {
-    final cleanSym = symbol.replaceAll(RegExp(r'\.(NS|BO)$'), '').trim().toUpperCase();
+    final cleanSym = symbol.replaceAll(RegExp(r'\.(NS|BO|US)$', caseSensitive: false), '').trim().toUpperCase();
+    if (HybridIndianPriceService.isCryptoSymbol(symbol)) {
+      return 'https://assets.coincap.io/assets/icons/${_cryptoBase(cleanSym)}@2x.png';
+    }
+    if (HybridIndianPriceService.isUsSymbol(symbol)) {
+      return 'https://financialmodelingprep.com/image-stock/$cleanSym.png';
+    }
     if (isin != null && isin.isNotEmpty && isin.startsWith('IN')) {
       return 'https://assets-netstorage.groww.in/stock-assets/logos/$isin.png';
     }
@@ -150,14 +239,23 @@ class StockLogoAvatar extends StatelessWidget {
     return 'https://assets-netstorage.groww.in/stock-assets/logos/$cleanSym.png';
   }
 
-  Widget _buildFallbackAvatar(String cleanSym) {
-    final letters = cleanSym.length >= 2 ? cleanSym.substring(0, 2) : cleanSym;
+  Widget _buildFallbackAvatar(String cleanSym, {bool isCrypto = false, bool isUs = false}) {
+    final labelBase = isCrypto ? _cryptoBase(cleanSym).toUpperCase() : cleanSym;
+    final letters = labelBase.length >= 3 && (isCrypto || isUs)
+        ? labelBase.substring(0, 3)
+        : (labelBase.length >= 2 ? labelBase.substring(0, 2) : labelBase);
+    final bg = isCrypto
+        ? const Color(0xFFFEF3C7)
+        : (isUs ? const Color(0xFFDBEAFE) : const Color(0xFF0D9488).withValues(alpha: 0.12));
+    final fg = isCrypto
+        ? const Color(0xFFB45309)
+        : (isUs ? const Color(0xFF1D4ED8) : const Color(0xFF0D9488));
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: const Color(0xFF0D9488).withOpacity(0.12),
+        color: bg,
         border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
       ),
       alignment: Alignment.center,
@@ -165,20 +263,52 @@ class StockLogoAvatar extends StatelessWidget {
         letters,
         style: TextStyle(
           fontWeight: FontWeight.bold,
-          fontSize: fontSize,
-          color: const Color(0xFF0D9488),
+          fontSize: letters.length >= 3 ? fontSize * 0.85 : fontSize,
+          color: fg,
         ),
       ),
     );
   }
 
+  Widget _buildChainedImage(
+    List<String> urls,
+    int idx,
+    String cleanSym, {
+    required bool isCrypto,
+    required bool isUs,
+  }) {
+    if (idx >= urls.length) {
+      return _buildFallbackAvatar(cleanSym, isCrypto: isCrypto, isUs: isUs);
+    }
+    return Image.network(
+      urls[idx],
+      fit: BoxFit.contain,
+      errorBuilder: (context, error, stackTrace) => _buildChainedImage(
+        urls,
+        idx + 1,
+        cleanSym,
+        isCrypto: isCrypto,
+        isUs: isUs,
+      ),
+      loadingBuilder: (_, child, loadingProgress) {
+        if (loadingProgress == null) return child;
+        return _buildFallbackAvatar(cleanSym, isCrypto: isCrypto, isUs: isUs);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final cleanSym = symbol.replaceAll(RegExp(r'\.(NS|BO)$'), '').trim().toUpperCase();
-    final logoUrl = getOfficialLogoUrl(cleanSym, isin: isin);
+    final cleanSym = symbol
+        .replaceAll(RegExp(r'\.(NS|BO|US)$', caseSensitive: false), '')
+        .trim()
+        .toUpperCase();
+    final isCrypto = HybridIndianPriceService.isCryptoSymbol(symbol, exchange: exchange);
+    final isUs = !isCrypto && HybridIndianPriceService.isUsSymbol(symbol, exchange: exchange);
+    final urls = getLogoCandidates(symbol, isin: isin, exchange: exchange);
 
-    if (logoUrl == null) {
-      return _buildFallbackAvatar(cleanSym);
+    if (urls.isEmpty) {
+      return _buildFallbackAvatar(cleanSym, isCrypto: isCrypto, isUs: isUs);
     }
 
     return Container(
@@ -199,23 +329,7 @@ class StockLogoAvatar extends StatelessWidget {
       child: ClipOval(
         child: Padding(
           padding: const EdgeInsets.all(4.0),
-          child: Image.network(
-            logoUrl,
-            fit: BoxFit.contain,
-            errorBuilder: (context, error, stackTrace) {
-              // Primary Groww logo failed -> try secondary Tickertape CDN
-              final secUrl = 'https://assets.tickertape.in/stock-logos/$cleanSym.png';
-              return Image.network(
-                secUrl,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => _buildFallbackAvatar(cleanSym),
-              );
-            },
-            loadingBuilder: (context, child, loadingProgress) {
-              if (loadingProgress == null) return child;
-              return _buildFallbackAvatar(cleanSym);
-            },
-          ),
+          child: _buildChainedImage(urls, 0, cleanSym, isCrypto: isCrypto, isUs: isUs),
         ),
       ),
     );

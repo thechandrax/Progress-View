@@ -480,10 +480,17 @@ class CentralServerClient {
             if (v is Map) {
               final ltp = (v['ltp'] as num?)?.toDouble() ?? 0.0;
               if (ltp > 0) {
+                var prev = (v['prev_close'] as num?)?.toDouble() ?? ltp;
+                final chgPct = (v['change_pct'] as num?)?.toDouble();
+                if ((prev <= 0 || (prev == ltp && chgPct != null && chgPct != 0)) &&
+                    chgPct != null &&
+                    chgPct > -99.0) {
+                  prev = ltp / (1.0 + chgPct / 100.0);
+                }
                 out[k.toString()] = Quote(
                   symbol: k.toString(),
                   ltp: ltp,
-                  prevClose: (v['prev_close'] as num?)?.toDouble() ?? ltp,
+                  prevClose: prev,
                   open: (v['open'] as num?)?.toDouble(),
                   dayHigh: (v['day_high'] as num?)?.toDouble(),
                   dayLow: (v['day_low'] as num?)?.toDouble(),

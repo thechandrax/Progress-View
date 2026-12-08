@@ -31,12 +31,12 @@ void main() {
       expect(MarketCalendar.getStatus(afterHours), MarketStatus.closed);
     });
 
-    test('Tick-by-tick polling interval is 1500ms when open and 4s when closed', () {
+    test('Tick-by-tick polling interval is 1200ms when open and 2s when closed', () {
       final openTime = DateTime.utc(2025, 1, 15, 6, 0);
-      expect(MarketCalendar.getRecommendedPollingInterval(openTime), const Duration(milliseconds: 1500));
+      expect(MarketCalendar.getRecommendedPollingInterval(openTime), const Duration(milliseconds: 1200));
 
       final closedTime = DateTime.utc(2025, 1, 15, 11, 30);
-      expect(MarketCalendar.getRecommendedPollingInterval(closedTime), const Duration(seconds: 4));
+      expect(MarketCalendar.getRecommendedPollingInterval(closedTime), const Duration(seconds: 2));
     });
   });
 }

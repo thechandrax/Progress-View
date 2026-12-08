@@ -91,6 +91,7 @@ class IndiaAngelFeed:
         self._subscribed_tokens: set[str] = set()
 
         self._ws_quotes: dict[str, QuoteOut] = {}
+        self._seeded_prev_close: dict[str, float] = {}
         self._ws_bars_1m: dict[str, list[Bar]] = {}
         self._rest_quote_cache: dict[str, tuple[float, QuoteOut]] = {}
         self._rest_candle_cache: dict[str, tuple[float, list[Bar]]] = {}
@@ -289,7 +290,10 @@ class IndiaAngelFeed:
                 return
 
             prev_q = self._ws_quotes.get(sym)
-            prev_close = prev_q.prev_close if prev_q and prev_q.prev_close > 0 else ltp
+            prev_close = self._seeded_prev_close.get(
+                sym,
+                prev_q.prev_close if prev_q and prev_q.prev_close > 0 else ltp,
+            )
             pct = ((ltp - prev_close) / prev_close * 100.0) if prev_close > 0 else 0.0
             now_dt = (
                 datetime.fromtimestamp(exch_ts_ms / 1000.0, tz=timezone.utc)
@@ -344,11 +348,11 @@ class IndiaAngelFeed:
         for orig in symbols:
             clean = orig.replace(".NS", "").replace(".BO", "").strip().upper()
             ws_q = self._ws_quotes.get(clean)
-            if ws_q is not None:
+            if ws_q is not None and clean in self._seeded_prev_close:
                 out[orig] = ws_q.model_copy(update={"symbol": orig})
                 continue
             cached = self._rest_quote_cache.get(orig)
-            if cached is not None and (now_mono - cached[0]) < 6.0:
+            if cached is not None and (now_mono - cached[0]) < 1.5:
                 out[orig] = cached[1]
             else:
                 unresolved.append(orig)
@@ -395,6 +399,9 @@ class IndiaAngelFeed:
                                     source="SmartAPI REST",
                                     updated_at=datetime.now(timezone.utc).isoformat(),
                                 )
+                                clean_sym = orig.replace(".NS", "").replace(".BO", "").strip().upper()
+                                if prev > 0:
+                                    self._seeded_prev_close[clean_sym] = prev
                                 self._rest_quote_cache[orig] = (now_mono, q)
                                 out[orig] = q
                 except Exception:
@@ -430,6 +437,8 @@ class IndiaAngelFeed:
                                 source="Groww Live",
                                 updated_at=datetime.now(timezone.utc).isoformat(),
                             )
+                            if prev > 0:
+                                self._seeded_prev_close[clean] = prev
                             self._rest_quote_cache[orig] = (now_mono, q)
                             out[orig] = q
                             return
@@ -439,6 +448,8 @@ class IndiaAngelFeed:
             y_sym = orig if (orig.startswith("^") or "." in orig) else f"{clean}.{'BO' if seg == 'BSE' else 'NS'}"
             yq = await fetch_yahoo_quote(y_sym, orig, client)
             if yq is not None:
+                if yq.prev_close > 0:
+                    self._seeded_prev_close[clean] = yq.prev_close
                 self._rest_quote_cache[orig] = (now_mono, yq)
                 out[orig] = yq
 

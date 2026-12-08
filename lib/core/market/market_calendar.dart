@@ -88,15 +88,15 @@ class MarketCalendar {
     final status = getStatus(now);
     switch (status) {
       case MarketStatus.open:
-        // Tick-by-tick real-time updates every 1.5 seconds during active live market
-        return const Duration(milliseconds: 1500);
+        // Tick-by-tick real-time updates every 1.2 seconds during active live market
+        return const Duration(milliseconds: 1200);
       case MarketStatus.preMarket:
-        return const Duration(seconds: 2);
+        return const Duration(milliseconds: 1500);
       case MarketStatus.closed:
       case MarketStatus.holiday:
       case MarketStatus.weekend:
-        // Responsive 4-second check off-market for smooth background sync
-        return const Duration(seconds: 4);
+        // Fast 2-second polling 24x7 (keeps Crypto, US & global tickers live continuously)
+        return const Duration(seconds: 2);
     }
   }
 }
